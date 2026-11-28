@@ -11,6 +11,7 @@ from pydantic import BaseModel
 
 from . import jobs, llm, models, store, voices
 from .paths import resource
+from . import desktop
 from . import export as exporter
 from .recorder import Gain, MicMonitor, Recorder, list_mics, read_wav
 
@@ -40,6 +41,7 @@ def state():
         "models": models.status(),
         "settings": store.load_settings(),
         "voices": [{"name": v["name"], "samples": v["samples"], "updatedAt": v.get("updatedAt")} for v in store.load_voices()],
+        "desktop": dict(desktop.status),
     }
 
 

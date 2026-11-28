@@ -32,13 +32,26 @@ def main():
 
     if "--browser" in sys.argv:  # reservläge: öppna i webbläsaren i stället för eget fönster
         import webbrowser
+
+        from . import desktop
+        desktop.start()
         webbrowser.open(url)
         while True:
             time.sleep(3600)
 
     import webview
 
-    webview.create_window("MötesAgenten", url, width=1100, height=820, min_size=(420, 600))
+    window = webview.create_window("MötesAgenten", url, width=1100, height=820, min_size=(420, 600))
+
+    def show_window():
+        try:
+            window.restore()
+            window.show()
+        except Exception:
+            pass
+
+    from . import desktop
+    desktop.start(show_window)  # Ctrl+Ö och REC-ikonen vid klockan
     webview.start()
     server.should_exit = True
 

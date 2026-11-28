@@ -184,5 +184,35 @@ class TestVolymkontroll(unittest.TestCase):
         self.assertAlmostEqual(self._db(g.process(x)) - self._db(x), 12, delta=0.1)
 
 
+class TestSnabbtangent(unittest.TestCase):
+    def test_ctrl_o_startar_och_stoppar(self):
+        """Ctrl+Ö växlar: startar om ingen inspelning pågår, annars stoppas den och mötet sparas."""
+        import os
+        import tempfile
+        from unittest import mock
+
+        with tempfile.TemporaryDirectory() as d, mock.patch.dict(os.environ, {"LOCALAPPDATA": d}):
+            from motesagenten import desktop, server, store
+
+            state = {"active": False}
+            with mock.patch.object(type(server.rec), "active", property(lambda self: state["active"])), \
+                 mock.patch.object(server.rec, "start", side_effect=lambda *a, **k: state.update(active=True)), \
+                 mock.patch.object(server.rec, "stop", side_effect=lambda: state.update(active=False) or 42.0), \
+                 mock.patch.object(server.jobs, "enqueue"):
+                desktop.toggle_recording()
+                self.assertTrue(state["active"])
+                mid = server.rec_meta["id"]
+                desktop.toggle_recording()
+                self.assertFalse(state["active"])
+                self.assertEqual(store.get_meeting(mid)["durationMs"], 42000)
+
+    def test_rec_ikon(self):
+        from motesagenten import desktop
+        img = desktop._rec_image(32)
+        self.assertEqual(img.size, (32, 32))
+        self.assertEqual(img.getpixel((16, 16))[:3], (255, 255, 255))
+        self.assertEqual(img.getpixel((8, 16))[:3], (210, 40, 35))
+
+
 if __name__ == "__main__":
     unittest.main()

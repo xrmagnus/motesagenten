@@ -196,6 +196,7 @@ function renderNew() {
       <div class="ring ${r.active ? "on" : ""}"><div class="core" id="core"></div></div>
       <div class="timer mono" id="timer">${fmt(r.elapsed * 1000)}</div>
       <div class="muted" id="recState">${r.active ? (r.paused ? "Pausad" : "Spelar in från datorns mikrofon") : "Redo"}</div>
+      <span class="small muted">Tips: ${r.active ? "Ctrl+Ö stoppar inspelningen" : "Ctrl+Ö startar inspelningen"}, även när appen är minimerad.</span>
       ${r.active ? `<div class="stack" style="width:min(520px,100%);gap:8px;text-align:left">${meterBlock()}</div>` : ""}
       <div class="row" style="justify-content:center">
         ${r.active ? `<button id="pauseBtn">${r.paused ? "Fortsätt" : "Pausa"}</button><button class="danger" id="stopBtn">Avsluta mötet</button>`
@@ -431,6 +432,9 @@ function renderSettings() {
     <div class="label">Mikrofon</div>
     <select id="micSel"><option value="">Standardmikrofonen</option></select>
     ${meterBlock()}
+    <div class="label">Snabbtangent</div>
+    <div class="card"><span><b>Ctrl+Ö</b> startar och stoppar inspelningen, även när appen är minimerad. Under inspelningen syns en röd REC-ikon vid klockan i aktivitetsfältet. Där kan du också pausa eller stoppa.</span>
+      ${S.desktop?.hotkeyError ? `<span class="small" style="color:var(--rec)">${esc(S.desktop.hotkeyError)} Stäng det programmet och starta om MötesAgenten.</span>` : ""}</div>
     <div class="label">Sparade röster</div>
     ${S.voices.length ? S.voices.map(v => `<div class="card row"><span style="flex:1"><b>${esc(v.name)}</b><br><span class="small muted">Inlärd från ${Math.round(v.samples)} tillfällen</span></span><button class="ghost" data-forget="${esc(v.name)}">Glöm</button></div>`).join("")
       : `<div class="card"><span class="muted">Inga röster än. De sparas när någon säger “Jag heter …” på ett möte, eller när du skriver in ett namn under Talare.</span></div>`}
