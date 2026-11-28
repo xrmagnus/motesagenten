@@ -68,5 +68,31 @@ class Logik(unittest.TestCase):
         self.assertAlmostEqual(len(b), 16000, delta=400)
 
 
+
+class TestSparaLast(unittest.TestCase):
+    def test_omforsok_nar_filen_ar_last(self):
+        """Windows kan neka namnbyte en kort stund (WinError 5). Sparningen ska försöka igen."""
+        import tempfile
+        from pathlib import Path
+        from unittest import mock
+        from motesagenten import store
+
+        with tempfile.TemporaryDirectory() as d:
+            target = Path(d) / "m.json"
+            real = Path.replace
+            calls = {"n": 0}
+
+            def flaky(self, dst):
+                calls["n"] += 1
+                if calls["n"] <= 3:
+                    raise PermissionError(5, "Access is denied")
+                return real(self, dst)
+
+            with mock.patch.object(Path, "replace", flaky), mock.patch.object(store.time, "sleep"):
+                store._write_atomic(target, '{"ok": true}')
+            self.assertEqual(calls["n"], 4)
+            self.assertEqual(store._read_json(target), {"ok": True})
+
+
 if __name__ == "__main__":
     unittest.main()

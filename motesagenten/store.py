@@ -22,20 +22,47 @@ def audio_path(mid: str) -> Path:
     return sub("ljud") / f"{mid}.wav"
 
 
+def _write_atomic(path: Path, text: str) -> None:
+    """Skriv till en tillfällig fil och byt sedan namn. I Windows kan bytet nekas en kort stund
+    (WinError 5/32) om filen läses samtidigt, eller om antivirus eller sökindexering har den öppen.
+    Försök då igen en stund i stället för att ge upp."""
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(text, encoding="utf-8")
+    delay = 0.05
+    for attempt in range(12):  # sammanlagt upp till ca 10 sekunder
+        try:
+            tmp.replace(path)
+            return
+        except PermissionError:
+            if attempt == 11:
+                raise
+            time.sleep(delay)
+            delay = min(delay * 2, 2.0)
+
+
+def _read_json(path: Path):
+    """Läs JSON, med omförsök om filen är tillfälligt låst i Windows."""
+    for attempt in range(6):
+        try:
+            return json.loads(path.read_text(encoding="utf-8"))
+        except PermissionError:
+            if attempt == 5:
+                raise
+            time.sleep(0.1 * (attempt + 1))
+
+
 def save_meeting(m: dict) -> dict:
     with _lock:
-        tmp = _meeting_path(m["id"]).with_suffix(".tmp")
-        tmp.write_text(json.dumps(m, ensure_ascii=False, indent=1), encoding="utf-8")
-        tmp.replace(_meeting_path(m["id"]))
+        _write_atomic(_meeting_path(m["id"]), json.dumps(m, ensure_ascii=False, indent=1))
     return m
 
 
 def get_meeting(mid: str) -> dict | None:
     p = _meeting_path(mid)
-    if not p.exists():
-        return None
     with _lock:
-        return json.loads(p.read_text(encoding="utf-8"))
+        if not p.exists():
+            return None
+        return _read_json(p)
 
 
 def patch_meeting(mid: str, **fields) -> dict | None:
@@ -49,11 +76,12 @@ def patch_meeting(mid: str, **fields) -> dict | None:
 
 def list_meetings() -> list[dict]:
     out = []
-    for p in sub("moten").glob("*.json"):
-        try:
-            out.append(json.loads(p.read_text(encoding="utf-8")))
-        except Exception:
-            pass
+    with _lock:  # läs aldrig samtidigt som en fil sparas (låser filen i Windows)
+        for p in sub("moten").glob("*.json"):
+            try:
+                out.append(_read_json(p))
+            except Exception:
+                pass
     return sorted(out, key=lambda m: m.get("createdAt", ""), reverse=True)
 
 
@@ -70,17 +98,18 @@ def _voices_path() -> Path:
 
 def load_voices() -> list[dict]:
     p = _voices_path()
-    if not p.exists():
-        return []
-    try:
-        return json.loads(p.read_text(encoding="utf-8"))
-    except Exception:
-        return []
+    with _lock:
+        if not p.exists():
+            return []
+        try:
+            return _read_json(p)
+        except Exception:
+            return []
 
 
 def save_voices(v: list[dict]) -> None:
     with _lock:
-        _voices_path().write_text(json.dumps(v, ensure_ascii=False), encoding="utf-8")
+        _write_atomic(_voices_path(), json.dumps(v, ensure_ascii=False))
 
 
 # ---------- Inställningar ----------
@@ -90,14 +119,16 @@ DEFAULT_SETTINGS = {"whisper": "small", "llm": "gemma-3-4b", "micDevice": None}
 def load_settings() -> dict:
     p = data_dir() / "installningar.json"
     s = dict(DEFAULT_SETTINGS)
-    if p.exists():
-        try:
-            s.update(json.loads(p.read_text(encoding="utf-8")))
-        except Exception:
-            pass
+    with _lock:
+        if p.exists():
+            try:
+                s.update(_read_json(p))
+            except Exception:
+                pass
     return s
 
 
 def save_settings(s: dict) -> dict:
-    (data_dir() / "installningar.json").write_text(json.dumps(s, ensure_ascii=False), encoding="utf-8")
+    with _lock:
+        _write_atomic(data_dir() / "installningar.json", json.dumps(s, ensure_ascii=False))
     return s
