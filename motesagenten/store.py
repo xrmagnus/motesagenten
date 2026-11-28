@@ -113,7 +113,7 @@ def save_voices(v: list[dict]) -> None:
 
 
 # ---------- Inställningar ----------
-DEFAULT_SETTINGS = {"whisper": "small", "llm": "gemma-3-4b", "micDevice": None}
+DEFAULT_SETTINGS = {"whisper": "small", "llm": "gemma-3-4b", "micDevice": None, "micGainDb": 0.0, "autoGain": True}
 
 
 def load_settings() -> dict:

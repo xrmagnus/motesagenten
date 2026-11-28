@@ -30,7 +30,7 @@ button.danger{background:var(--rec);border-color:var(--rec);color:#fff;font-weig
 button.ghost{background:transparent;border-color:transparent;color:var(--accent);font-weight:600}
 button:disabled{opacity:.5;cursor:default}
 :focus-visible{outline:3px solid var(--accent);outline-offset:2px}
-input,select,textarea{font:inherit;color:var(--ink);background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:7px 10px}
+input,select,textarea{accent-color:var(--accent);font:inherit;color:var(--ink);background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:7px 10px}
 h1,h2,h3{font-family:var(--f-display);margin:0;line-height:1.2;text-wrap:balance}
 .app{display:grid;grid-template-columns:320px 1fr;height:100%}
 aside{border-right:1px solid var(--line);display:flex;flex-direction:column;min-height:0;background:var(--surface)}
@@ -196,6 +196,7 @@ function renderNew() {
       <div class="ring ${r.active ? "on" : ""}"><div class="core" id="core"></div></div>
       <div class="timer mono" id="timer">${fmt(r.elapsed * 1000)}</div>
       <div class="muted" id="recState">${r.active ? (r.paused ? "Pausad" : "Spelar in från datorns mikrofon") : "Redo"}</div>
+      ${r.active ? `<div class="stack" style="width:min(520px,100%);gap:8px;text-align:left">${meterBlock()}</div>` : ""}
       <div class="row" style="justify-content:center">
         ${r.active ? `<button id="pauseBtn">${r.paused ? "Fortsätt" : "Pausa"}</button><button class="danger" id="stopBtn">Avsluta mötet</button>`
                    : `<button class="primary" id="startBtn">Starta inspelningen</button><button id="importBtn">Läs in ljudfil</button>`}
@@ -213,6 +214,7 @@ function renderNew() {
     catch (e) { toast(e.message); }
   };
   const ib = $("#importBtn"); if (ib) ib.onclick = () => $("#fileIn").click();
+  if (r.active) { wireGain(); startMeter(); drawMeter(); }
   const pb = $("#pauseBtn"); if (pb) pb.onclick = async () => { await api(S.recording.paused ? "record/resume" : "record/pause", { method: "POST" }); refresh(); };
   const sb = $("#stopBtn"); if (sb) sb.onclick = async () => {
     sb.disabled = true;
@@ -428,8 +430,7 @@ function renderSettings() {
     ${row(s.llm || "gemma-3-4b")}
     <div class="label">Mikrofon</div>
     <select id="micSel"><option value="">Standardmikrofonen</option></select>
-    <div class="meter" id="meter" role="meter" aria-label="Mikrofonens inspelningsvolym" aria-valuemin="0" aria-valuemax="100"></div>
-    <span class="small muted" id="meterHint">Prata för att se inspelningsvolymen.</span>
+    ${meterBlock()}
     <div class="label">Sparade röster</div>
     ${S.voices.length ? S.voices.map(v => `<div class="card row"><span style="flex:1"><b>${esc(v.name)}</b><br><span class="small muted">Inlärd från ${Math.round(v.samples)} tillfällen</span></span><button class="ghost" data-forget="${esc(v.name)}">Glöm</button></div>`).join("")
       : `<div class="card"><span class="muted">Inga röster än. De sparas när någon säger “Jag heter …” på ett möte, eller när du skriver in ett namn under Talare.</span></div>`}
@@ -442,24 +443,48 @@ function renderSettings() {
   api("mics").then(ms => { const sel = $("#micSel"); if (!sel) return; ms.forEach(m => sel.insertAdjacentHTML("beforeend", `<option value="${m.id}" ${S.settings.micDevice === m.id ? "selected" : ""}>${esc(m.name)}</option>`));
     sel.onchange = async () => { const device = sel.value === "" ? null : Number(sel.value); meterHist = [];
       await api("settings", { method: "POST", body: { micDevice: device } }); api("mics/monitor", { method: "POST", body: { device } }).catch(() => {}); }; }).catch(() => {});
+  wireGain();
   startMeter();
   drawMeter();
 }
 
-/* Nivåmätare: visar vald mikrofons inspelningsvolym som staplar (senaste ca 4 sekunderna) */
+/* Nivåmätare och känslighet. Används både i Inställningar och under inspelning. */
+function meterBlock() {
+  const st = S.settings, auto = st.autoGain !== false, g = auto ? (S.recording.gainDb ?? 0) : (st.micGainDb || 0);
+  return `<div class="meter" id="meter" role="meter" aria-label="Mikrofonens inspelningsvolym" aria-valuemin="0" aria-valuemax="100"></div>
+    <span class="small muted" id="meterHint">Prata för att se inspelningsvolymen.</span>
+    <label class="row"><input type="checkbox" id="autoGain" ${auto ? "checked" : ""}><span style="flex:1">Automatisk volymkontroll</span></label>
+    <label class="row"><span style="width:90px">Känslighet</span><input type="range" id="gainSl" min="0" max="30" step="1" value="${Math.round(Math.max(0, g))}" ${auto ? "disabled" : ""} style="flex:1" aria-label="Mikrofonens känslighet">
+      <span class="mono small" id="gainVal" style="width:64px;text-align:right">${dB(g)}</span></label>
+    <span class="small muted" id="gainNote">${auto ? "Appen höjer och sänker känsligheten själv efter hur högt det pratas." : "Dra åt höger om rösterna hörs svagt."}</span>`;
+}
+function dB(v) { v = Math.round(v); return (v > 0 ? "+" : "") + v + " dB"; }
+function wireGain() {
+  const cb = $("#autoGain"), sl = $("#gainSl"), val = $("#gainVal"); if (!cb) return;
+  cb.onchange = async () => { S.settings = await api("settings", { method: "POST", body: { autoGain: cb.checked } });
+    sl.disabled = cb.checked; if (!cb.checked) { sl.value = S.settings.micGainDb || 0; val.textContent = dB(sl.value); }
+    $("#gainNote").textContent = cb.checked ? "Appen höjer och sänker känsligheten själv efter hur högt det pratas." : "Dra åt höger om rösterna hörs svagt."; };
+  sl.oninput = () => { val.textContent = dB(sl.value); };
+  sl.onchange = async () => { S.settings = await api("settings", { method: "POST", body: { micGainDb: Number(sl.value) } }); };
+}
+
+/* Nivåmätare: visar mikrofonens inspelningsvolym som staplar (senaste ca 4 sekunderna) */
 const BARS = 40;
 let meterTimer = null, meterHist = [], meterInfo = { error: null };
+const meterWanted = () => view.name === "settings" || (view.name === "new" && S.recording.active);
 function startMeter() {
   if (meterTimer) return;
-  api("mics/monitor", { method: "POST", body: { device: S.settings.micDevice ?? null } }).catch(() => {});
+  if (!S.recording.active) api("mics/monitor", { method: "POST", body: { device: S.settings.micDevice ?? null } }).catch(() => {});
   meterTimer = setInterval(async () => {
-    if (view.name !== "settings") return stopMeter();
+    if (!meterWanted()) return stopMeter();
     try { meterInfo = await api("mics/level"); } catch { return; }
     meterHist.push(meterInfo.level || 0); if (meterHist.length > BARS) meterHist.shift();
+    const sl = $("#gainSl"), gv = $("#gainVal");  // visa vad den automatiska volymkontrollen gör just nu
+    if (sl && sl.disabled && meterInfo.gainDb != null) { sl.value = Math.max(0, meterInfo.gainDb); gv.textContent = dB(meterInfo.gainDb); }
     drawMeter();
   }, 100);
 }
-function stopMeter() { clearInterval(meterTimer); meterTimer = null; meterHist = []; api("mics/monitor", { method: "DELETE" }).catch(() => {}); }
+function stopMeter() { clearInterval(meterTimer); meterTimer = null; meterHist = []; if (!S.recording.active) api("mics/monitor", { method: "DELETE" }).catch(() => {}); }
 function drawMeter() {
   const el = $("#meter"); if (!el) return;
   if (el.children.length !== BARS) el.innerHTML = "<i></i>".repeat(BARS);
@@ -471,9 +496,9 @@ function drawMeter() {
   const peak = Math.max(0, ...meterHist.slice(-20));
   hint.textContent = meterInfo.error ? meterInfo.error
     : meterHist.length < 10 ? "Prata för att se inspelningsvolymen."
-    : peak > 0.92 ? "För högt. Ljudet kan bli förvrängt, sänk mikrofonvolymen i Windows."
+    : peak > 0.92 ? (S.settings.autoGain !== false ? "För högt. Flytta mikrofonen längre bort eller sänk mikrofonvolymen i Windows." : "För högt. Ljudet kan bli förvrängt, dra ner känsligheten.")
     : peak > 0.55 ? "Bra nivå."
-    : peak > 0.3 ? "Svagt. Tala närmare mikrofonen eller höj mikrofonvolymen i Windows."
+    : peak > 0.3 ? (S.settings.autoGain !== false ? "Svagt. Volymkontrollen höjer känsligheten, men tala gärna närmare mikrofonen." : "Svagt. Dra upp känsligheten eller slå på automatisk volymkontroll.")
     : "Hör nästan inget. Kontrollera att rätt mikrofon är vald och inte avstängd.";
   hint.style.color = meterInfo.error || peak > 0.92 ? "var(--rec)" : "";
 }

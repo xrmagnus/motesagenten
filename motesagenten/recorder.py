@@ -16,8 +16,55 @@ def level_of(mono: np.ndarray) -> float:
     return float(min(1.0, max(0.0, (db + 60) / 60)))
 
 
+class Gain:
+    """Förstärkning av mikrofonljudet, antingen fast (känslighetsreglaget) eller automatisk.
+
+    Automatisk volymkontroll: när någon pratar jämförs nivån med en målnivå (ca -20 dBFS) och
+    förstärkningen justeras. Den sänks snabbt om det blir för högt och höjs långsamt (ca 4 dB/s),
+    så att tystnad och bakgrundsbrus inte förstärks upp. En mjuk begränsare hindrar att ljudet klipps."""
+
+    TARGET_DB = -20.0
+    GATE_DB = -52.0  # under detta räknas det som tystnad, och förstärkningen står still
+    MIN_DB, MAX_DB = -6.0, 30.0
+
+    def __init__(self, manual_db: float = 0.0, auto: bool = True):
+        self.manual_db = float(manual_db)
+        self.auto = bool(auto)
+        self.current_db = float(manual_db) if not auto else 6.0
+
+    def configure(self, manual_db=None, auto=None):
+        if manual_db is not None:
+            self.manual_db = float(max(self.MIN_DB, min(self.MAX_DB, manual_db)))
+        if auto is not None:
+            self.auto = bool(auto)
+        if not self.auto:
+            self.current_db = self.manual_db
+
+    def process(self, mono: np.ndarray) -> np.ndarray:
+        if self.auto and len(mono):
+            rms = float(np.sqrt(np.mean(np.square(mono, dtype=np.float64))))
+            in_db = 20 * np.log10(max(rms, 1e-7))
+            if in_db > self.GATE_DB:
+                want = max(self.MIN_DB, min(self.MAX_DB, self.TARGET_DB - in_db))
+                secs = len(mono) / SR
+                if want < self.current_db:
+                    self.current_db += (want - self.current_db) * min(1.0, secs * 8)  # snabbt ner
+                else:
+                    self.current_db += min(want - self.current_db, 4.0 * secs)  # långsamt upp
+        else:
+            self.current_db = self.manual_db
+        y = mono * (10 ** (self.current_db / 20))
+        # Mjuk begränsare: lämnar normala nivåer orörda och rundar av toppar över 0,7
+        over = np.abs(y) > 0.7
+        if over.any():
+            y = y.copy()
+            y[over] = np.sign(y[over]) * (0.7 + 0.3 * np.tanh((np.abs(y[over]) - 0.7) / 0.3))
+        return y.astype(np.float32)
+
+
 class Recorder:
-    def __init__(self):
+    def __init__(self, gain: Gain | None = None):
+        self.gain = gain or Gain()
         self._stream = None
         self._wav: wave.Wave_write | None = None
         self._lock = threading.Lock()
@@ -54,7 +101,7 @@ class Recorder:
         self._wav.setframerate(SR)
 
         def cb(indata, frames, t, status):
-            mono = indata[:, 0] if indata.ndim > 1 else indata
+            mono = self.gain.process(indata[:, 0] if indata.ndim > 1 else indata)
             self.level = level_of(mono)
             if self._paused_at is None:
                 pcm = (np.clip(mono, -1, 1) * 32767).astype("<i2").tobytes()
@@ -96,7 +143,8 @@ class MicMonitor:
     """Lyssnar på en mikrofon utan att spela in, för nivåmätaren i Inställningar.
     Stängs av själv om ingen frågat efter nivån på några sekunder (t.ex. när man lämnat Inställningar)."""
 
-    def __init__(self):
+    def __init__(self, gain: Gain | None = None):
+        self.gain = gain or Gain()
         self._stream = None
         self.device = None
         self.level = 0.0
@@ -119,8 +167,7 @@ class MicMonitor:
             self.device, self.level, self.error = device, 0.0, None
 
             def cb(indata, frames, t, status):
-                mono = indata[:, 0] if indata.ndim > 1 else indata
-                self.level = level_of(mono)
+                self.level = level_of(self.gain.process(indata[:, 0] if indata.ndim > 1 else indata))
 
             try:
                 self._stream = sd.InputStream(samplerate=SR, channels=1, dtype="float32", callback=cb, device=device, blocksize=800)

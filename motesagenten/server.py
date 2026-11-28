@@ -12,11 +12,13 @@ from pydantic import BaseModel
 from . import jobs, llm, models, store, voices
 from .paths import resource
 from . import export as exporter
-from .recorder import MicMonitor, Recorder, list_mics, read_wav
+from .recorder import Gain, MicMonitor, Recorder, list_mics, read_wav
 
 app = FastAPI()
-rec = Recorder()
-monitor = MicMonitor()
+_s0 = store.load_settings()
+gain = Gain(_s0.get("micGainDb", 0.0), _s0.get("autoGain", True))  # delas av inspelning och nivåmätare
+rec = Recorder(gain)
+monitor = MicMonitor(gain)
 rec_meta: dict = {}
 
 
@@ -34,7 +36,7 @@ def state():
     return {
         "meetings": [_summary(m) for m in store.list_meetings()],
         "job": dict(jobs.current),
-        "recording": {"active": rec.active, "paused": rec.paused, "elapsed": rec.elapsed(), "level": rec.level, "id": rec_meta.get("id")},
+        "recording": {"active": rec.active, "paused": rec.paused, "elapsed": rec.elapsed(), "level": rec.level, "id": rec_meta.get("id"), "gainDb": round(gain.current_db, 1)},
         "models": models.status(),
         "settings": store.load_settings(),
         "voices": [{"name": v["name"], "samples": v["samples"], "updatedAt": v.get("updatedAt")} for v in store.load_voices()],
@@ -60,8 +62,8 @@ def monitor_start(body: Monitor):
 @app.get("/api/mics/level")
 def mic_level():
     if rec.active:
-        return {"level": 0.0 if rec.paused else rec.level, "error": None, "active": True}
-    return monitor.poll()
+        return {"level": 0.0 if rec.paused else rec.level, "error": None, "active": True, "gainDb": round(gain.current_db, 1)}
+    return monitor.poll() | {"gainDb": round(gain.current_db, 1)}
 
 
 @app.delete("/api/mics/monitor")
@@ -306,9 +308,11 @@ def model_delete(key: str):
 @app.post("/api/settings")
 def settings(body: dict):
     s = store.load_settings()
-    for k in ("whisper", "llm", "micDevice"):
+    for k in ("whisper", "llm", "micDevice", "micGainDb", "autoGain"):
         if k in body:
             s[k] = body[k]
+    if "micGainDb" in body or "autoGain" in body:  # gäller direkt, även mitt i en inspelning
+        gain.configure(float(s.get("micGainDb") or 0.0), bool(s.get("autoGain", True)))
     return store.save_settings(s)
 
 

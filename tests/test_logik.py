@@ -141,5 +141,48 @@ class TestExport(unittest.TestCase):
             export.export({**self.MOTE, "protocol": None}, "protocol", "docx")
 
 
+class TestVolymkontroll(unittest.TestCase):
+    def setUp(self):
+        import numpy as np
+        self.np, self.rng = np, np.random.default_rng(1)
+
+    def _block(self, amp):
+        return (self.rng.standard_normal(1600) * amp).astype(self.np.float32)
+
+    def _db(self, y):
+        return 20 * self.np.log10(self.np.sqrt(self.np.mean(y ** 2)))
+
+    def test_svagt_tal_hojs_till_malniva(self):
+        from motesagenten.recorder import Gain
+        g = Gain(0, auto=True)
+        for _ in range(80):  # 8 sekunder svagt tal (ca -46 dBFS)
+            y = g.process(self._block(0.005))
+        self.assertAlmostEqual(self._db(y), Gain.TARGET_DB, delta=2)
+
+    def test_hogt_ljud_sanks_snabbt_och_klipps_inte(self):
+        from motesagenten.recorder import Gain
+        g = Gain(0, auto=True)
+        g.current_db = 25
+        for _ in range(3):
+            y = g.process(self._block(0.4))
+        self.assertLess(g.current_db, 0)
+        self.assertLessEqual(float(self.np.abs(y).max()), 1.0)
+
+    def test_tystnad_forstarks_inte_upp(self):
+        from motesagenten.recorder import Gain
+        g = Gain(0, auto=True)
+        before = g.current_db
+        for _ in range(100):
+            g.process(self._block(0.0005))
+        self.assertEqual(g.current_db, before)
+
+    def test_manuell_kanslighet(self):
+        from motesagenten.recorder import Gain
+        g = Gain(0, auto=True)
+        g.configure(manual_db=12, auto=False)
+        x = self._block(0.01)
+        self.assertAlmostEqual(self._db(g.process(x)) - self._db(x), 12, delta=0.1)
+
+
 if __name__ == "__main__":
     unittest.main()
