@@ -37,6 +37,11 @@ aside{border-right:1px solid var(--line);display:flex;flex-direction:column;min-
 .brand{padding:16px 18px 10px;display:flex;align-items:center;gap:8px}
 .brand h1{font-size:1.25rem;flex:1}
 .newbtn{margin:0 14px 12px;border-radius:var(--r);padding:14px;display:flex;gap:12px;align-items:center;text-align:left;background:var(--accent);color:var(--accent-ink);border:0}
+.newbtn.rec{background:var(--rec);color:#fff}
+.newbtn.rec .dot{background:#fff}.newbtn.rec .dot::after{background:var(--rec);animation:pulse 1.2s ease-in-out infinite}
+.newbtn.rec.paused .dot::after{animation:none;border-radius:2px;width:12px;height:12px}
+@keyframes pulse{50%{transform:scale(.55);opacity:.6}}
+@media (prefers-reduced-motion:reduce){.newbtn.rec .dot::after{animation:none}}
 .newbtn .dot{width:36px;height:36px;border-radius:50%;background:var(--rec);display:grid;place-items:center;flex:none}
 .newbtn .dot::after{content:"";width:12px;height:12px;border-radius:50%;background:#fff}
 .newbtn b{display:block;font-size:1.05rem}
@@ -115,7 +120,7 @@ th{font-size:.72rem;letter-spacing:.06em;text-transform:uppercase;color:var(--mu
 <div class="app">
   <aside>
     <div class="brand"><h1>MötesAgenten</h1><button class="ghost" id="settingsBtn">Inställningar</button></div>
-    <button class="newbtn" id="newBtn"><span class="dot" aria-hidden="true"></span><span><b>Nytt möte</b><span>Spela in eller läs in en ljudfil</span></span></button>
+    <button class="newbtn" id="newBtn" aria-live="polite"><span class="dot" aria-hidden="true"></span><span><b id="newTitle">Nytt möte</b><span id="newSub">Spela in eller läs in en ljudfil</span></span></button>
     <div class="list" id="list"></div>
     <div class="foot"><button class="ghost" id="askAllBtn">Fråga om alla möten</button><span style="flex:1"></span><button class="ghost" id="aboutBtn">Om appen</button></div>
   </aside>
@@ -173,6 +178,14 @@ function chip(m) {
   if (m.status === "error") return `<span class="chip rec">Fel</span>`;
   if (m.status === "recorded") return `<span class="chip">Ej bearbetat</span>`;
   return `<span class="chip acc">Bearbetas</span>`;
+}
+// Inspelningsstatus syns alltid i sidopanelen och i fönstrets namn, hur inspelningen än startades (knapp, Ctrl+Ö eller REC-ikonen)
+function renderRecBadge() {
+  const r = S.recording, b = $("#newBtn");
+  b.classList.toggle("rec", r.active); b.classList.toggle("paused", r.active && r.paused);
+  $("#newTitle").textContent = r.active ? (r.paused ? "Pausad " : "Spelar in ") + fmt(r.elapsed * 1000) : "Nytt möte";
+  $("#newSub").textContent = r.active ? "Visa inspelningen · Ctrl+Ö stoppar" : "Spela in eller läs in en ljudfil";
+  document.title = r.active ? (r.paused ? "❚❚ Pausad – MötesAgenten" : "● Spelar in – MötesAgenten") : "MötesAgenten";
 }
 function renderList() {
   const list = $("#list");
@@ -588,9 +601,18 @@ $("#askAllBtn").onclick = () => go({ name: "askAll" });
 $("#aboutBtn").onclick = () => go({ name: "about" });
 
 let lastSig = "";
+let wasRecording = null, lastRecId = null;
 async function refresh() {
   try { S = await api("state"); } catch { return; }
   renderList();
+  renderRecBadge();
+  // Startad eller stoppad utanför fönstret (Ctrl+Ö eller REC-ikonen): visa det direkt
+  if (wasRecording !== null && S.recording.active !== wasRecording) {
+    if (S.recording.active) { if (view.name !== "new") { go({ name: "new" }); } }
+    else if (view.name === "new" && lastRecId) { const id = lastRecId; setTimeout(() => openMeeting(id), 300); }
+  }
+  wasRecording = S.recording.active;
+  if (S.recording.active) lastRecId = S.recording.id;
   // Rita bara om när något viktigt ändrats, så att det man skriver inte försvinner
   const mm = view.name === "meeting" && S.meetings.find(m => m.id === view.id);
   const sig = JSON.stringify([view, S.recording.active, S.recording.paused, mm && [mm.status, mm.protocolStatus, mm.hasProtocol],
@@ -607,6 +629,9 @@ async function refresh() {
 }
 refresh().then(() => { if (S.recording.active) go({ name: "new" }); else if (needModels()) go({ name: "settings" }); });
 setInterval(refresh, 700);
+// När fönstret visas igen efter att ha varit minimerat: uppdatera direkt i stället för att vänta
+document.addEventListener("visibilitychange", () => { if (!document.hidden) refresh(); });
+window.addEventListener("focus", () => refresh());
 </script>
 </body>
 </html>

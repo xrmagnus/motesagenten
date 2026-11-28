@@ -103,12 +103,18 @@ class _Tray:
             self.icon.title = text
 
 
-def _tray_loop(show_window):
+def _tray_loop(show_window, set_title):
     from . import server
 
     tray = _Tray(show_window)
+    title = None
     while True:
         try:
+            # Fönstrets namn syns i aktivitetsfältet även när appen är minimerad
+            want = ("❚❚ Pausad – MötesAgenten" if server.rec.paused else "● Spelar in – MötesAgenten") if server.rec.active else "MötesAgenten"
+            if set_title and want != title:
+                set_title(want)
+                title = want
             if server.rec.active:
                 tray.show()
                 el = int(server.rec.elapsed())
@@ -121,9 +127,9 @@ def _tray_loop(show_window):
         time.sleep(0.5)
 
 
-def start(show_window=None):
+def start(show_window=None, set_title=None):
     """Startar snabbtangent och systemfältsikon (bara i Windows)."""
     if sys.platform != "win32":
         return
     threading.Thread(target=_hotkey_loop, daemon=True).start()
-    threading.Thread(target=_tray_loop, args=(show_window,), daemon=True).start()
+    threading.Thread(target=_tray_loop, args=(show_window, set_title), daemon=True).start()

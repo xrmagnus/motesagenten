@@ -52,8 +52,14 @@ def main():
         except Exception:
             pass
 
+    def set_title(text):
+        try:
+            window.set_title(text)
+        except Exception:
+            pass
+
     from . import desktop
-    desktop.start(show_window)  # Ctrl+Ö och REC-ikonen vid klockan
+    desktop.start(show_window, set_title)  # Ctrl+Ö, REC-ikonen vid klockan och fönstrets namn
     webview.start()
     _save_running_recording()
     server.should_exit = True
