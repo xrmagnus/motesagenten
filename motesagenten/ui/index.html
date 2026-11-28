@@ -81,6 +81,9 @@ main{overflow:auto;min-width:0}
 @keyframes shine{0%{background-position:150% 0}100%{background-position:-50% 0}}
 @media (prefers-reduced-motion:reduce){.track.indet .fill,.fill.live{animation:none}.track.indet .fill{width:100%!important;opacity:.45}}
 .busy{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);width:min(440px,calc(100% - 32px));background:var(--surface);border:1px solid var(--line);border-radius:var(--r);padding:14px 16px;box-shadow:0 8px 30px rgba(0,0,0,.18);z-index:20}
+.about h3{font-size:1.05rem;margin-top:6px}.about p,.about li{margin:0;color:var(--ink)}.about ul,.about ol{margin:0;padding-left:20px;display:flex;flex-direction:column;gap:6px}
+.about table{border-collapse:collapse;width:100%;font-size:.9rem}.about td{border-top:1px solid var(--line);padding:7px 8px 7px 0;vertical-align:top}.about td:first-child{width:34%;font-weight:600}
+.about code{font-family:var(--f-mono);font-size:.82rem;overflow-wrap:anywhere}
 .meter{display:flex;align-items:flex-end;gap:3px;height:72px;padding:10px 12px;background:var(--surface);border:1px solid var(--line);border-radius:var(--r)}
 .meter i{flex:1;min-height:2px;background:var(--ok);border-radius:2px 2px 0 0;transition:height .08s linear}
 .meter i.hi{background:#c99700}.meter i.clip{background:var(--rec)}
@@ -114,7 +117,7 @@ th{font-size:.72rem;letter-spacing:.06em;text-transform:uppercase;color:var(--mu
     <div class="brand"><h1>MötesAgenten</h1><button class="ghost" id="settingsBtn">Inställningar</button></div>
     <button class="newbtn" id="newBtn"><span class="dot" aria-hidden="true"></span><span><b>Nytt möte</b><span>Spela in eller läs in en ljudfil</span></span></button>
     <div class="list" id="list"></div>
-    <div class="foot"><button class="ghost" id="askAllBtn">Fråga om alla möten</button></div>
+    <div class="foot"><button class="ghost" id="askAllBtn">Fråga om alla möten</button><span style="flex:1"></span><button class="ghost" id="aboutBtn">Om appen</button></div>
   </aside>
   <main id="main"></main>
 </div>
@@ -507,10 +510,74 @@ function drawMeter() {
   hint.style.color = meterInfo.error || peak > 0.92 ? "var(--rec)" : "";
 }
 
+/* ---------- Om appen ---------- */
+function renderAbout() {
+  const a = S.about || {}, d = esc(a.dataDir || "%LOCALAPPDATA%\\MotesAgenten"), sep = d.includes("/") ? "/" : "\\";
+  const p = name => `<code>${d}${sep}${name}</code>`;
+  $("#main").innerHTML = `<div class="pane about">
+    <h2>Om MötesAgenten</h2>
+    <span class="small muted">Version ${esc(a.version || "")}</span>
+
+    <div class="card"><b>Kort sagt</b>
+      <p>Allt körs på den här datorn. Ljud, text, protokoll och röstavtryck skickas aldrig till någon molntjänst, och appen har ingen funktion som skickar dem någonstans. Det finns inget konto, ingen inloggning och inga kostnader. Internet behövs bara när du laddar ner modellerna. Efter det fungerar appen helt utan internet.</p></div>
+
+    <h3>Så är appen uppbyggd</h3>
+    <ul>
+      <li><b>Programmet</b> är skrivet i Python och installeras i din användarmapp, utan administratörsbehörighet.</li>
+      <li><b>Fönstret</b> visas med Microsoft Edge WebView2, som finns i Windows 10 och 11. Det visar bara appens egen sida och hämtar inget innehåll från internet.</li>
+      <li><b>En lokal server</b> inuti appen gör själva arbetet. Den lyssnar bara på den egna datorn (127.0.0.1) på en slumpad port. Varje gång appen startar skapas en ny hemlig nyckel som bara appfönstret får, så andra program och webbsidor kan inte läsa dina möten eller starta en inspelning.</li>
+      <li><b>Bakgrundsarbetet</b> (text, röster och protokoll) körs ett möte i taget, så att datorn inte blir överbelastad. Du kan använda appen under tiden.</li>
+      <li><b>Ctrl+Ö och REC-ikonen</b> vid klockan använder Windows egna funktioner för snabbtangenter och systemfältet.</li>
+    </ul>
+
+    <h3>Från ljud till protokoll</h3>
+    <ol>
+      <li><b>Inspelning.</b> Ljudet hämtas från mikrofonen via Windows, förstärks i appen (känslighet eller automatisk volymkontroll) och skrivs löpande till en ljudfil på disken: 16 kHz mono, ungefär 115 MB per timme.</li>
+      <li><b>Text.</b> KB-Whisper från Kungliga biblioteket, en Whisper-modell tränad på svenska, gör om talet till text. Den körs med faster-whisper på datorns processor. Delar utan tal hoppas över.</li>
+      <li><b>Talare.</b> Pyannote-segmentering hittar var talarbyten sker, och WeSpeaker (ResNet34) gör ett röstavtryck av varje röst. Båda körs med sherpa-onnx. Röstavtrycken jämförs med sparade röster. När någon säger ”Jag heter …” kopplas namnet till rösten och sparas till nästa möte. Namn du skriver in under Talare lär appen sig också.</li>
+      <li><b>Protokoll.</b> Språkmodellen Gemma 3 från Google körs på datorn med llama.cpp. Långa möten delas upp i delar som sammanfattas var för sig och sedan blir ett protokoll.</li>
+      <li><b>Frågor.</b> Appen letar upp de delar av mötestexten som passar frågan, och språkmodellen svarar utifrån dem.</li>
+    </ol>
+
+    <h3>Var allt sparas</h3>
+    <table><tbody>
+      <tr><td>Möten: text, talare, protokoll och frågor</td><td>${p("moten")}</td></tr>
+      <tr><td>Ljudfiler (WAV)</td><td>${p("ljud")}</td></tr>
+      <tr><td>Sparade röstavtryck</td><td>${p("roster.json")}</td></tr>
+      <tr><td>Modeller</td><td>${p("modeller")}</td></tr>
+      <tr><td>Inställningar och felogg</td><td>${p("installningar.json")}<br>${p("motesagenten.log")}</td></tr>
+      <tr><td>Filer du sparar som Word, PDF eller text</td><td><code>${esc(a.exportDir || "Dokument\\MötesAgenten")}</code></td></tr>
+    </tbody></table>
+
+    <h3>Så hanteras ljudinspelningen säkert</h3>
+    <ul>
+      <li><b>Ljudet lämnar aldrig datorn.</b> Inspelning, text, röstigenkänning och protokoll görs här. Appen skickar ingen statistik eller telemetri.</li>
+      <li><b>Mikrofonen används bara</b> när du spelar in, eller när nivåmätaren i Inställningar är öppen. Windows visar en mikrofonsymbol i aktivitetsfältet när mikrofonen används, och under inspelning syns appens röda REC-ikon vid klockan.</li>
+      <li><b>Filerna ligger i din egen användarmapp.</b> Andra vanliga användare på datorn kan inte öppna dem, men en administratör kan.</li>
+      <li><b>Appen krypterar inte filerna.</b> Slå på BitLocker eller Enhetskryptering i Windows, så är allt skyddat om datorn blir stulen.</li>
+      <li><b>Ta bort mötet</b> raderar både mötesfilen och ljudfilen direkt, utan papperskorgen. Filer du har sparat i Dokument tas inte bort. Ett röstavtryck tar du bort med Glöm under Inställningar.</li>
+      <li><b>Säkerhetskopior och synk:</b> om din Dokument-mapp eller användarmapp säkerhetskopieras eller synkas med till exempel OneDrive, kan sparade filer hamna där.</li>
+      <li><b>Nedladdning av modeller</b> sker över krypterad anslutning (HTTPS) från Hugging Face och GitHub. Efter det används inte internet.</li>
+    </ul>
+
+    <h3>Bra att tänka på</h3>
+    <ul>
+      <li>Ljud och röstavtryck är personuppgifter. Berätta för deltagarna att mötet spelas in och vad inspelningen används till.</li>
+      <li>Protokoll och svar skrivs av en språkmodell och kan innehålla fel. Kontrollera namn, siffror och beslut innan du skickar protokollet vidare.</li>
+      <li>Röster som låter lika kan blandas ihop. Rätta namnen under Talare, så blir appen bättre.</li>
+      <li>Stänger du appen under en inspelning sparas inspelningen först. Om datorn eller appen kraschar mitt i en inspelning kan den däremot gå förlorad.</li>
+    </ul>
+
+    <h3>Öppen programvara</h3>
+    <p class="small muted">MötesAgenten bygger på fri programvara och öppna modeller: KB-Whisper (Kungliga biblioteket), faster-whisper, sherpa-onnx, pyannote, WeSpeaker, llama.cpp, Gemma 3 (Google), FastAPI, pywebview, python-docx och fpdf2. Gemma omfattas av Googles användarvillkor för Gemma.</p>
+  </div>`;
+}
+
 /* ---------- Navigering och uppdatering ---------- */
 function go(v) { view = v; renderList(); render(); }
 function render() {
   if (view.name === "settings") return renderSettings();
+  if (view.name === "about") return renderAbout();
   if (view.name === "askAll") { $("#main").innerHTML = `<div class="pane"><h2>Fråga om alla möten</h2><section id="ab" class="stack"></section></div>`; return renderAsk($("#ab"), true); }
   if (view.name === "meeting" && M) return renderMeeting();
   renderNew();
@@ -518,6 +585,7 @@ function render() {
 $("#newBtn").onclick = () => go({ name: "new" });
 $("#settingsBtn").onclick = () => go({ name: "settings" });
 $("#askAllBtn").onclick = () => go({ name: "askAll" });
+$("#aboutBtn").onclick = () => go({ name: "about" });
 
 let lastSig = "";
 async function refresh() {

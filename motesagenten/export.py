@@ -173,10 +173,12 @@ def _pdf(blocks: list[tuple], path: Path) -> None:
 
 
 # ---------- Samlat ----------
+EXPORT_DIR = Path.home() / "Documents" / "MötesAgenten"
+
+
 def documents_dir() -> Path:
-    folder = Path.home() / "Documents" / "MötesAgenten"
-    folder.mkdir(parents=True, exist_ok=True)
-    return folder
+    EXPORT_DIR.mkdir(parents=True, exist_ok=True)
+    return EXPORT_DIR
 
 
 def export(m: dict, what: str, fmt: str, folder: Path | None = None) -> Path:

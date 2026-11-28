@@ -33,8 +33,12 @@ jobs:
       - name: Snabbtest
         run: python -m unittest discover -s tests -v
       - name: Bygg programmet
-        run: pyinstaller --noconfirm MotesAgenten.spec
+        run: |
+          "VERSION = `"1.0.${{ github.run_number }}`"" | Out-File -Encoding utf8 motesagenten/_version.py
+          pyinstaller --noconfirm MotesAgenten.spec
       - name: Bygg installationsprogrammet
+        env:
+          APP_VERSION: "1.0.${{ github.run_number }}"
         run: |
           $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
           if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress; }

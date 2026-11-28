@@ -1,21 +1,44 @@
-"""Lokal webbserver som appfönstret pratar med. Lyssnar bara på den egna datorn (127.0.0.1)."""
+"""Lokal webbserver som appfönstret pratar med. Lyssnar bara på den egna datorn (127.0.0.1).
+
+Skydd: varje gång appen startar skapas en slumpad nyckel som bara appfönstret får (som en cookie).
+Anrop utan nyckeln nekas, så andra program och webbsidor kan inte läsa möten eller starta inspelning."""
+import hmac
+import secrets
 import shutil
 import threading
 import time
 import uuid
 from pathlib import Path
 
-from fastapi import FastAPI, HTTPException, UploadFile
-from fastapi.responses import FileResponse, HTMLResponse
+from fastapi import FastAPI, HTTPException, Request, UploadFile
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from pydantic import BaseModel
 
 from . import jobs, llm, models, store, voices
-from .paths import resource
+from ._version import VERSION
+from .paths import data_dir, resource
 from . import desktop
 from . import export as exporter
 from .recorder import Gain, MicMonitor, Recorder, list_mics, read_wav
 
-app = FastAPI()
+app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
+ACCESS_KEY = secrets.token_urlsafe(32)
+COOKIE = "motesagenten_nyckel"
+
+
+def _local_host(request: Request) -> bool:
+    """Skydd mot DNS-rebinding: bara adresser till den egna datorn godtas."""
+    host = (request.headers.get("host") or "").rsplit(":", 1)[0]
+    return host in ("127.0.0.1", "localhost")
+
+
+@app.middleware("http")
+async def require_key(request: Request, call_next):
+    if request.url.path != "/":
+        key = request.cookies.get(COOKIE, "")
+        if not _local_host(request) or not hmac.compare_digest(key, ACCESS_KEY):
+            return JSONResponse({"detail": "Åtkomst nekad."}, status_code=403)
+    return await call_next(request)
 _s0 = store.load_settings()
 gain = Gain(_s0.get("micGainDb", 0.0), _s0.get("autoGain", True))  # delas av inspelning och nivåmätare
 rec = Recorder(gain)
@@ -28,8 +51,13 @@ def _summary(m: dict) -> dict:
 
 
 @app.get("/", response_class=HTMLResponse)
-def index():
-    return resource("ui/index.html").read_text(encoding="utf-8")
+def index(request: Request, k: str = ""):
+    ok_cookie = hmac.compare_digest(request.cookies.get(COOKIE, ""), ACCESS_KEY)
+    if not _local_host(request) or not (ok_cookie or hmac.compare_digest(k, ACCESS_KEY)):
+        return HTMLResponse("<p>Öppna MötesAgenten från Start-menyn.</p>", status_code=403)
+    resp = HTMLResponse(resource("ui/index.html").read_text(encoding="utf-8"))
+    resp.set_cookie(COOKIE, ACCESS_KEY, httponly=True, samesite="strict")
+    return resp
 
 
 @app.get("/api/state")
@@ -42,6 +70,7 @@ def state():
         "settings": store.load_settings(),
         "voices": [{"name": v["name"], "samples": v["samples"], "updatedAt": v.get("updatedAt")} for v in store.load_voices()],
         "desktop": dict(desktop.status),
+        "about": {"version": VERSION, "dataDir": str(data_dir()), "exportDir": str(exporter.EXPORT_DIR)},
     }
 
 
