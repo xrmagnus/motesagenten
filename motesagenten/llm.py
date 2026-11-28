@@ -167,7 +167,7 @@ def _relevant(meetings: list[dict], question: str, budget: int = 36000) -> str:
 
 
 def ask(key: str, meetings: list[dict], history: list[dict], question: str, on_text=None) -> str:
-    system = f"""{SYS} Du svarar på frågor om vad som sades på möten. Svara kort. Säg vem som sa det och tidsmarkering när det går. Om svaret inte finns i underlaget, säg det.
+    system = f"""{SYS} Du svarar på frågor om vad som sades på möten. Svara kort. Säg vem som sa det och ange tidsmarkeringen i formen [mm:ss] precis som i underlaget, så att man kan klicka på den och lyssna. Gäller svaret ett visst möte bland flera, skriv mötets namn före tidsmarkeringen. Om svaret inte finns i underlaget, säg det.
 
 Underlag:
 {_relevant(meetings, question)}"""

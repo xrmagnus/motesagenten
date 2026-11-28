@@ -56,7 +56,7 @@ aside{border-right:1px solid var(--line);display:flex;flex-direction:column;min-
 .chip.ok{background:var(--ok-soft);color:var(--ok)}.chip.rec{background:var(--rec-soft);color:var(--rec)}.chip.acc{background:var(--accent-soft);color:var(--accent)}
 .foot{padding:10px 14px;border-top:1px solid var(--line);display:flex;gap:6px}
 main{overflow:auto;min-width:0}
-.pane{max-width:860px;margin:0 auto;padding:24px 28px 60px;display:flex;flex-direction:column;gap:16px}
+.pane{max-width:860px;margin:0 auto;padding:24px 28px 96px;display:flex;flex-direction:column;gap:16px}
 .stack{display:flex;flex-direction:column;gap:16px;min-width:0}
 .card{background:var(--surface);border:1px solid var(--line);border-radius:var(--r);padding:16px;display:flex;flex-direction:column;gap:10px}
 .card.warn{background:var(--rec-soft);border-color:transparent}
@@ -111,8 +111,15 @@ th{font-size:.72rem;letter-spacing:.06em;text-transform:uppercase;color:var(--mu
 .ask textarea{flex:1;min-height:44px;max-height:160px;border-radius:22px;padding:10px 16px;resize:none}
 .sugg{display:flex;flex-wrap:wrap;gap:6px}.sugg button{background:var(--accent-soft);border-color:transparent;font-size:.88rem}
 .toast{position:fixed;left:50%;transform:translateX(-50%);bottom:20px;background:var(--ink);color:var(--bg);padding:10px 16px;border-radius:999px;z-index:20;max-width:calc(100% - 32px)}
-.player{position:sticky;bottom:12px;background:var(--ink);color:var(--bg);border-radius:var(--r);padding:10px 14px;display:flex;gap:10px;align-items:center}
-.player button{background:transparent;color:var(--bg);border-color:transparent}
+.player{position:fixed;bottom:16px;left:calc(50% + 160px);transform:translateX(-50%);width:min(560px,calc(100% - 352px));background:var(--ink);color:var(--bg);border-radius:var(--r);padding:8px 10px 8px 16px;display:flex;gap:6px;align-items:center;z-index:15;box-shadow:0 8px 30px rgba(0,0,0,.25)}
+.player[hidden]{display:none}
+.player .pinfo{flex:1;min-width:0;display:flex;flex-direction:column;line-height:1.25}
+.player .pinfo b{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:.9rem}
+.player button{background:transparent;color:var(--bg);border-color:transparent;padding:6px 10px;min-height:32px}
+.player button:hover{border-color:rgba(255,255,255,.35)}
+@media (max-width:760px){.player{left:50%;width:calc(100% - 32px)}}
+.tsl{background:var(--accent-soft);color:var(--accent);border:0;border-radius:6px;padding:0 5px;min-height:0;font-family:var(--f-mono);font-size:.85em;font-weight:600;cursor:pointer}
+.tsl:hover{background:var(--accent);color:var(--accent-ink)}
 @media (max-width:760px){.app{grid-template-columns:1fr;grid-template-rows:auto 1fr}aside{max-height:42vh;border-right:0;border-bottom:1px solid var(--line)}.pane{padding:16px}.utt{grid-template-columns:1fr}}
 </style>
 </head>
@@ -127,6 +134,10 @@ th{font-size:.72rem;letter-spacing:.06em;text-transform:uppercase;color:var(--mu
   <main id="main"></main>
 </div>
 <div class="toast" id="toast" hidden></div>
+<div class="player" id="player" hidden role="region" aria-label="Uppspelning">
+  <div class="pinfo"><b id="pTitle"></b><span class="mono small" id="pTime"></span></div>
+  <button id="pBack" aria-label="10 sekunder bakåt">−10 s</button><button id="pPlay">Pausa</button><button id="pFwd" aria-label="10 sekunder framåt">+10 s</button><button id="pClose" aria-label="Stäng uppspelningen">✕</button>
+</div>
 <input type="file" id="fileIn" accept="audio/*,video/*,.wav,.mp3,.m4a,.ogg,.flac,.mp4" hidden>
 <script>
 "use strict";
@@ -317,18 +328,56 @@ function renderSpeakers(body) {
   };
 }
 
-let audio = null;
+/* ---------- Uppspelning (samma spelare för Text, svar och alla möten) ---------- */
+const audio = new Audio(); let playingId = null, playingDur = 0;
+function playAt(mid, ms, title, durMs) {
+  if (playingId !== mid) { audio.src = "/api/meetings/" + mid + "/audio"; playingId = mid; }
+  playingDur = durMs || 0;
+  $("#pTitle").textContent = title || "Mötet";
+  const go = () => { audio.currentTime = Math.max(0, ms / 1000); audio.play().catch(e => toast("Ljudet kunde inte spelas: " + e.message)); };
+  if (audio.readyState >= 1) go(); else audio.addEventListener("loadedmetadata", go, { once: true });
+  $("#player").hidden = false;
+}
+audio.ontimeupdate = () => { $("#pTime").textContent = fmt(audio.currentTime * 1000) + (playingDur ? " / " + fmt(playingDur) : ""); };
+audio.onplay = () => { $("#pPlay").textContent = "Pausa"; };
+audio.onpause = () => { $("#pPlay").textContent = "Spela"; };
+audio.onerror = () => toast("Ljudet för mötet finns inte längre.");
+$("#pPlay").onclick = () => audio.paused ? audio.play() : audio.pause();
+$("#pBack").onclick = () => { audio.currentTime = Math.max(0, audio.currentTime - 10); };
+$("#pFwd").onclick = () => { audio.currentTime = audio.currentTime + 10; };
+$("#pClose").onclick = () => { audio.pause(); $("#player").hidden = true; };
+
+// Gör tidsstämplar i ett svar klickbara, t.ex. [12:34] eller 1:02:03. Klockslag som "kl. 14:00" och tider
+// längre än mötet lämnas som vanlig text. Vid frågor om alla möten används det möte som nämns närmast före.
+const TS_RE = /(\[)?\b((?:\d{1,2}:)?\d{1,2}:\d{2})\b(\])?/g;
+function toMs(t) { const p = t.split(":").map(Number); return (p.length === 3 ? p[0] * 3600 + p[1] * 60 + p[2] : p[0] * 60 + p[1]) * 1000; }
+function linkTimes(text, meetings) {
+  const html = esc(text), lower = html.toLowerCase();
+  return html.replace(TS_RE, (all, open, t, close, pos) => {
+    const before = lower.slice(Math.max(0, pos - 12), pos);
+    if (!open && /(kl\.?|klockan|kl)\s*$/.test(before)) return all;
+    let m = meetings.length === 1 ? meetings[0] : null;
+    if (meetings.length > 1) {
+      let best = -1;
+      for (const x of meetings) { const i = lower.lastIndexOf(esc(x.title).toLowerCase(), pos); if (i > best) { best = i; m = x; } }
+      if (best < 0) return all;
+    }
+    const ms = toMs(t);
+    if (!m || m.durationMs && ms > m.durationMs + 5000) return all;
+    return `<button class="tsl" data-mid="${esc(m.id)}" data-ms="${ms}" title="Lyssna från ${t}">${all} ▶</button>`;
+  });
+}
+document.addEventListener("click", e => {
+  const b = e.target.closest(".tsl"); if (!b) return;
+  const m = S.meetings.find(x => x.id === b.dataset.mid) || (M && M.id === b.dataset.mid ? M : null);
+  playAt(b.dataset.mid, Number(b.dataset.ms), m?.title, m?.durationMs);
+});
+
 function renderText(body) {
   body.innerHTML = `<div class="row"><span class="small muted" style="flex:1">Klicka på en tid för att lyssna från den punkten.</span>${exportButtons("text")}</div>
     <div>${M.utterances.map((u, i) => `<div class="utt"><div><div class="who" style="color:${color(u.speaker)}">${esc(label(u.speaker))}</div>
-      <button class="ts" data-t="${u.start}">${fmt(u.start)} ▶</button></div><p>${esc(u.text)}</p></div>`).join("")}</div>
-    <div class="player" id="player" hidden><span id="pt" class="mono" style="flex:1"></span><button id="pp">Pausa</button></div>`;
-  body.querySelectorAll("[data-t]").forEach(b => b.onclick = () => {
-    if (!audio) { audio = new Audio(); audio.ontimeupdate = () => { const p = $("#pt"); if (p) p.textContent = "Spelar " + fmt(audio.currentTime * 1000); }; audio.onpause = () => { const p = $("#player"); if (p) p.hidden = true; }; }
-    if (!audio.src.endsWith("/meetings/" + M.id + "/audio")) audio.src = "/api/meetings/" + M.id + "/audio";
-    audio.currentTime = b.dataset.t / 1000; audio.play(); $("#player").hidden = false;
-  });
-  $("#pp").onclick = () => audio && audio.pause();
+      <button class="ts" data-t="${u.start}">${fmt(u.start)} ▶</button></div><p>${esc(u.text)}</p></div>`).join("")}</div>`;
+  body.querySelectorAll("[data-t]").forEach(b => b.onclick = () => playAt(M.id, Number(b.dataset.t), M.title, M.durationMs));
   wireExport(body);
 }
 
@@ -389,8 +438,10 @@ async function makeProto() { await api("meetings/" + M.id + "/protocol", { metho
 let asking = false;
 function renderAsk(body, all = false) {
   const hist = all ? globalChat : (M.chat || []);
+  const scope = all ? S.meetings.filter(m => m.status === "done") : [M];
+  const answer = t => linkTimes(t, scope);
   if (!llmReady()) { body.innerHTML = `<div class="card"><span>Frågor besvaras av en språkmodell på datorn. Ladda ner den under Inställningar.</span><div><button class="primary" id="goSet">Öppna inställningar</button></div></div>`; $("#goSet").onclick = () => go({ name: "settings" }); return; }
-  body.innerHTML = `<div class="chat" id="chat">${hist.map(h => `<div class="msg ${h.role === "user" ? "user" : "ai"}">${esc(h.text)}</div>`).join("")}</div>
+  body.innerHTML = `<div class="chat" id="chat">${hist.map(h => `<div class="msg ${h.role === "user" ? "user" : "ai"}">${h.role === "user" ? esc(h.text) : answer(h.text)}</div>`).join("")}</div>
     ${hist.length ? "" : `<div class="sugg">${["Vilka beslut togs?","Vem ska göra vad, och när?","Vad sa vi om budgeten?","Vad är fortfarande oklart?"].map(s => `<button>${esc(s)}</button>`).join("")}</div>`}
     <form class="ask" id="askForm"><textarea id="q" rows="1" placeholder="Skriv en fråga…" aria-label="Fråga"></textarea><button class="primary" type="submit" id="askBtn">Fråga</button></form>
     ${!all && hist.length ? `<div><button class="ghost" id="clr">Rensa frågorna</button></div>` : ""}`;
@@ -410,7 +461,7 @@ function renderAsk(body, all = false) {
         await new Promise(r => setTimeout(r, 400));
         const a = await api("ask/" + id);
         const pt = $("#pendTxt"), pb = $("#pendBar");
-        if (pt && a.text) pt.textContent = a.text;
+        if (pt && a.text) pt.innerHTML = answer(a.text);
         if (pb) pb.innerHTML = a.done ? "" : bar("ask" + id + !!a.text, null, a.text ? "Skriver svaret" : "Läser mötet och tänker");
         const pe = $("#pending");
         if (a.done) {
