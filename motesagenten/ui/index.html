@@ -1,0 +1,416 @@
+<!doctype html>
+<html lang="sv">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MötesAgenten</title>
+<style>
+/* Layout: mötestlista till vänster, valt möte till höger; en kolumn i smala fönster. Allt lokalt, inga externa typsnitt. */
+:root{
+  --bg:#eef1f3; --surface:#fff; --ink:#17232b; --muted:#5b6a74; --line:#d5dde2;
+  --accent:#1f5f74; --accent-ink:#fff; --accent-soft:#dcebf0;
+  --rec:#d23b2f; --rec-soft:#fbe3e0; --ok:#2d7a4b; --ok-soft:#dff0e5;
+  --f-display:"Segoe UI Variable Display","Segoe UI",system-ui,sans-serif;
+  --f-body:"Segoe UI Variable Text","Segoe UI",system-ui,sans-serif;
+  --f-mono:"Cascadia Mono",Consolas,ui-monospace,monospace;
+  --r:12px;
+}
+@media (prefers-color-scheme:dark){:root{
+  --bg:#0f171c; --surface:#172229; --ink:#e3eaee; --muted:#93a4ae; --line:#2a3943;
+  --accent:#6fb6cc; --accent-ink:#0b1418; --accent-soft:#1d3640;
+  --rec:#ff6b5e; --rec-soft:#3a1f1c; --ok:#6fcf93; --ok-soft:#1a3324; color-scheme:dark}}
+*{box-sizing:border-box}
+html,body{height:100%;margin:0}
+body{background:var(--bg);color:var(--ink);font:15px/1.5 var(--f-body)}
+[hidden]{display:none!important}
+button{font:inherit;cursor:pointer;border-radius:999px;border:1px solid var(--line);background:var(--surface);color:var(--ink);padding:7px 16px;min-height:36px}
+button:hover{border-color:var(--muted)}
+button.primary{background:var(--accent);border-color:var(--accent);color:var(--accent-ink);font-weight:600}
+button.danger{background:var(--rec);border-color:var(--rec);color:#fff;font-weight:600}
+button.ghost{background:transparent;border-color:transparent;color:var(--accent);font-weight:600}
+button:disabled{opacity:.5;cursor:default}
+:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
+input,select,textarea{font:inherit;color:var(--ink);background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:7px 10px}
+h1,h2,h3{font-family:var(--f-display);margin:0;line-height:1.2;text-wrap:balance}
+.app{display:grid;grid-template-columns:320px 1fr;height:100%}
+aside{border-right:1px solid var(--line);display:flex;flex-direction:column;min-height:0;background:var(--surface)}
+.brand{padding:16px 18px 10px;display:flex;align-items:center;gap:8px}
+.brand h1{font-size:1.25rem;flex:1}
+.newbtn{margin:0 14px 12px;border-radius:var(--r);padding:14px;display:flex;gap:12px;align-items:center;text-align:left;background:var(--accent);color:var(--accent-ink);border:0}
+.newbtn .dot{width:36px;height:36px;border-radius:50%;background:var(--rec);display:grid;place-items:center;flex:none}
+.newbtn .dot::after{content:"";width:12px;height:12px;border-radius:50%;background:#fff}
+.newbtn b{display:block;font-size:1.05rem}
+.newbtn span{opacity:.85;font-size:.85rem}
+.list{overflow:auto;flex:1;border-top:1px solid var(--line)}
+.item{display:flex;gap:10px;align-items:center;width:100%;text-align:left;border:0;border-bottom:1px solid var(--line);border-radius:0;background:transparent;padding:11px 18px;min-height:58px}
+.item[aria-current="true"]{background:var(--accent-soft)}
+.item .t{flex:1;min-width:0}
+.item b{display:block;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.small{font-size:.83rem}.muted{color:var(--muted)}.mono{font-family:var(--f-mono);font-variant-numeric:tabular-nums}
+.chip{font-size:.72rem;font-weight:600;border-radius:999px;padding:2px 8px;white-space:nowrap;background:var(--bg);color:var(--muted)}
+.chip.ok{background:var(--ok-soft);color:var(--ok)}.chip.rec{background:var(--rec-soft);color:var(--rec)}.chip.acc{background:var(--accent-soft);color:var(--accent)}
+.foot{padding:10px 14px;border-top:1px solid var(--line);display:flex;gap:6px}
+main{overflow:auto;min-width:0}
+.pane{max-width:860px;margin:0 auto;padding:24px 28px 60px;display:flex;flex-direction:column;gap:16px}
+.stack{display:flex;flex-direction:column;gap:16px;min-width:0}
+.card{background:var(--surface);border:1px solid var(--line);border-radius:var(--r);padding:16px;display:flex;flex-direction:column;gap:10px}
+.card.warn{background:var(--rec-soft);border-color:transparent}
+.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.label{font-size:.72rem;letter-spacing:.08em;text-transform:uppercase;color:var(--muted);font-weight:700}
+.track{height:8px;border-radius:4px;background:var(--bg);overflow:hidden}.fill{height:100%;background:var(--accent);border-radius:4px;transition:width .4s}
+.recorder{align-items:center;text-align:center;padding:30px 16px}
+.ring{width:110px;height:110px;border-radius:50%;border:4px solid var(--line);display:grid;place-items:center}
+.ring.on{border-color:var(--rec)}
+.core{width:70px;height:70px;border-radius:50%;background:var(--rec);transition:transform .12s,border-radius .2s}
+.ring.on .core{border-radius:14px}
+.timer{font-size:2.2rem;font-weight:600}
+.titleinput{font-family:var(--f-display);font-size:1.5rem;font-weight:700;border:0;border-bottom:2px solid transparent;border-radius:0;background:transparent;padding:2px 0;width:100%}
+.titleinput:focus{outline:none;border-bottom-color:var(--accent)}
+.tabs{display:grid;grid-template-columns:repeat(4,1fr);gap:4px;background:var(--surface);border:1px solid var(--line);border-radius:999px;padding:4px}
+.tabs button{border:0;background:transparent;color:var(--muted);font-weight:600;min-height:34px}
+.tabs button[aria-selected="true"]{background:var(--accent);color:var(--accent-ink)}
+.spk{display:grid;grid-template-columns:36px 1fr;gap:4px 12px;align-items:center}
+.spk .dot{width:36px;height:36px;border-radius:50%;color:#fff;font-weight:700;display:grid;place-items:center}
+.spk input{font-size:1.05rem}
+.spk .rest{grid-column:2}
+.utt{display:grid;grid-template-columns:150px 1fr;gap:4px 16px;padding:8px 0;border-bottom:1px solid var(--line)}
+.utt .who{font-weight:700;overflow:hidden;text-overflow:ellipsis}
+.utt .ts{background:none;border:0;padding:0;min-height:0;color:var(--accent);font-family:var(--f-mono);font-size:.82rem}
+.utt p{margin:0;min-width:0;overflow-wrap:anywhere}
+.proto{gap:16px}
+.proto .head{border-bottom:2px solid var(--ink);padding-bottom:10px}
+.para{display:grid;grid-template-columns:2.6rem 1fr;gap:4px}
+.para .no{font-family:var(--f-mono);color:var(--accent)}
+.para h3{font-size:1rem}.para p{margin:3px 0 0}
+ul{margin:4px 0 0;padding-left:1.2rem}
+table{width:100%;border-collapse:collapse;font-size:.92rem}th,td{text-align:left;padding:6px 8px;border-bottom:1px solid var(--line);vertical-align:top}
+th{font-size:.72rem;letter-spacing:.06em;text-transform:uppercase;color:var(--muted)}
+.chat{display:flex;flex-direction:column;gap:10px}
+.msg{max-width:85%;padding:10px 14px;border-radius:16px;white-space:pre-wrap;overflow-wrap:anywhere}
+.msg.user{align-self:flex-end;background:var(--accent);color:var(--accent-ink);border-bottom-right-radius:4px}
+.msg.ai{align-self:flex-start;background:var(--surface);border:1px solid var(--line);border-bottom-left-radius:4px}
+.ask{display:flex;gap:8px;align-items:flex-end}
+.ask textarea{flex:1;min-height:44px;max-height:160px;border-radius:22px;padding:10px 16px;resize:none}
+.sugg{display:flex;flex-wrap:wrap;gap:6px}.sugg button{background:var(--accent-soft);border-color:transparent;font-size:.88rem}
+.toast{position:fixed;left:50%;transform:translateX(-50%);bottom:20px;background:var(--ink);color:var(--bg);padding:10px 16px;border-radius:999px;z-index:20;max-width:calc(100% - 32px)}
+.player{position:sticky;bottom:12px;background:var(--ink);color:var(--bg);border-radius:var(--r);padding:10px 14px;display:flex;gap:10px;align-items:center}
+.player button{background:transparent;color:var(--bg);border-color:transparent}
+@media (max-width:760px){.app{grid-template-columns:1fr;grid-template-rows:auto 1fr}aside{max-height:42vh;border-right:0;border-bottom:1px solid var(--line)}.pane{padding:16px}.utt{grid-template-columns:1fr}}
+</style>
+</head>
+<body>
+<div class="app">
+  <aside>
+    <div class="brand"><h1>MötesAgenten</h1><button class="ghost" id="settingsBtn">Inställningar</button></div>
+    <button class="newbtn" id="newBtn"><span class="dot" aria-hidden="true"></span><span><b>Nytt möte</b><span>Spela in eller läs in en ljudfil</span></span></button>
+    <div class="list" id="list"></div>
+    <div class="foot"><button class="ghost" id="askAllBtn">Fråga om alla möten</button></div>
+  </aside>
+  <main id="main"></main>
+</div>
+<div class="toast" id="toast" hidden></div>
+<input type="file" id="fileIn" accept="audio/*,video/*,.wav,.mp3,.m4a,.ogg,.flac,.mp4" hidden>
+<script>
+"use strict";
+const $ = (s, r = document) => r.querySelector(s);
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const fmt = ms => { const s = Math.floor((ms || 0) / 1000), h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60, x = s % 60; return (h ? h + ":" + String(m).padStart(2, "0") : String(m).padStart(2, "0")) + ":" + String(x).padStart(2, "0"); };
+const fdate = iso => { try { return new Date(iso).toLocaleString("sv-SE", {weekday:"short", day:"numeric", month:"short", hour:"2-digit", minute:"2-digit"}); } catch { return iso || ""; } };
+const COLORS = ["#1f7a8c","#b5523b","#6b5fb5","#3d8a4f","#a3741c","#9c3f7a","#4a6fa5","#7a7a2e"];
+const color = l => COLORS[(l.charCodeAt(0) - 65) % COLORS.length];
+let toastT; function toast(t) { const e = $("#toast"); e.textContent = t; e.hidden = false; clearTimeout(toastT); toastT = setTimeout(() => e.hidden = true, 3500); }
+
+async function api(path, opts = {}) {
+  const r = await fetch("/api/" + path, { headers: opts.body && !(opts.body instanceof FormData) ? {"content-type": "application/json"} : {}, ...opts,
+    body: opts.body && !(opts.body instanceof FormData) ? JSON.stringify(opts.body) : opts.body });
+  if (!r.ok) { let d = ""; try { d = (await r.json()).detail; } catch {} throw new Error(d || "Fel " + r.status); }
+  return r.json();
+}
+
+let S = null;               // senaste /api/state
+let view = { name: "new" }; // new | meeting | settings | askAll
+let tab = "talare";
+let M = null;               // valt möte (fullständigt)
+let globalChat = [];
+
+/* ---------- Lista ---------- */
+function chip(m) {
+  if (m.status === "done") return m.hasProtocol ? `<span class="chip ok">Protokoll</span>` : `<span class="chip acc">Klart</span>`;
+  if (m.status === "error") return `<span class="chip rec">Fel</span>`;
+  if (m.status === "recorded") return `<span class="chip">Ej bearbetat</span>`;
+  return `<span class="chip acc">Bearbetas</span>`;
+}
+function renderList() {
+  const list = $("#list");
+  list.innerHTML = S.meetings.length ? S.meetings.map(m => `
+    <button class="item" data-id="${esc(m.id)}" aria-current="${view.name === "meeting" && view.id === m.id}">
+      <span class="t"><b>${esc(m.title)}</b><span class="small muted">${esc(fdate(m.createdAt))} · <span class="mono">${fmt(m.durationMs)}</span></span></span>${chip(m)}
+    </button>`).join("") : `<p class="muted small" style="padding:14px 18px">Inga möten än.</p>`;
+  list.querySelectorAll("[data-id]").forEach(b => b.onclick = () => openMeeting(b.dataset.id));
+  $("#askAllBtn").hidden = S.meetings.filter(m => m.status === "done").length < 2;
+}
+
+/* ---------- Nytt möte / inspelning ---------- */
+function needModels() {
+  const md = S.models, w = "whisper-" + (S.settings.whisper || "small");
+  return !(md[w]?.have && md.segmentation?.have && md.embedding?.have);
+}
+function renderNew() {
+  const r = S.recording;
+  const missing = needModels();
+  $("#main").innerHTML = `<div class="pane">
+    <h2>${r.active ? "Spelar in" : "Nytt möte"}</h2>
+    ${missing ? `<div class="card warn"><b>Ladda ner modellerna först.</b><span>Tal- och röstmodellerna behövs för att skriva ut text och känna igen röster. De laddas ner en gång (ca 550 MB).</span><div><button class="primary" id="goSet">Öppna inställningar</button></div></div>` : ""}
+    <div class="card recorder">
+      <div class="ring ${r.active ? "on" : ""}"><div class="core" id="core"></div></div>
+      <div class="timer mono" id="timer">${fmt(r.elapsed * 1000)}</div>
+      <div class="muted" id="recState">${r.active ? (r.paused ? "Pausad" : "Spelar in från datorns mikrofon") : "Redo"}</div>
+      <div class="row" style="justify-content:center">
+        ${r.active ? `<button id="pauseBtn">${r.paused ? "Fortsätt" : "Pausa"}</button><button class="danger" id="stopBtn">Avsluta mötet</button>`
+                   : `<button class="primary" id="startBtn">Starta inspelningen</button><button id="importBtn">Läs in ljudfil</button>`}
+      </div>
+    </div>
+    ${r.active ? "" : `<div class="card">
+      <b>Så blir rösterna rätt</b>
+      <span class="muted">Börja med en presentationsrunda där var och en säger “Jag heter …”. Appen kopplar då rösten till namnet och känner igen personen på kommande möten.</span>
+      <label class="row"><span style="flex:1">Antal deltagare (om du vet)</span><input id="people" type="number" min="2" max="19" style="width:80px"></label>
+    </div>`}
+  </div>`;
+  const g = $("#goSet"); if (g) g.onclick = () => go({ name: "settings" });
+  const st = $("#startBtn"); if (st) st.onclick = async () => {
+    try { await api("record/start", { method: "POST", body: { expectedSpeakers: parseInt($("#people").value, 10) || null } }); await refresh(); }
+    catch (e) { toast(e.message); }
+  };
+  const ib = $("#importBtn"); if (ib) ib.onclick = () => $("#fileIn").click();
+  const pb = $("#pauseBtn"); if (pb) pb.onclick = async () => { await api(S.recording.paused ? "record/resume" : "record/pause", { method: "POST" }); refresh(); };
+  const sb = $("#stopBtn"); if (sb) sb.onclick = async () => {
+    sb.disabled = true;
+    try { const m = await api("record/stop", { method: "POST" }); await refresh(); openMeeting(m.id); } catch (e) { toast(e.message); sb.disabled = false; }
+  };
+}
+function tickRecorder() {
+  const r = S.recording, t = $("#timer"), c = $("#core");
+  if (t) t.textContent = fmt(r.elapsed * 1000);
+  if (c && r.active) c.style.transform = `scale(${0.55 + (r.paused ? 0 : r.level) * 0.45})`;
+}
+$("#fileIn").onchange = async e => {
+  const f = e.target.files[0]; if (!f) return;
+  toast("Läser in " + f.name + "…");
+  const fd = new FormData(); fd.append("file", f);
+  try { const m = await api("import", { method: "POST", body: fd }); await refresh(); openMeeting(m.id); } catch (err) { toast(err.message); }
+  e.target.value = "";
+};
+
+/* ---------- Möte ---------- */
+async function openMeeting(id) {
+  try { M = await api("meetings/" + id); } catch (e) { toast(e.message); return; }
+  if (view.name !== "meeting" || view.id !== id) tab = "talare";
+  view = { name: "meeting", id };
+  renderList(); renderMeeting();
+}
+function statusCard() {
+  const j = S.job, mine = j && j.id === M.id && j.kind === "process";
+  if (M.status === "error") return `<div class="card warn"><span>${esc(M.error || "Något gick fel.")}</span><div><button id="retry">Försök igen</button></div></div>`;
+  if (M.status === "recorded" && !mine) return `<div class="card"><span>Inspelningen är sparad men inte bearbetad.</span><div><button class="primary" id="retry">Bearbeta nu</button></div></div>`;
+  return `<div class="card"><b>${esc(mine ? j.step : "Väntar på tur")}</b><div class="track"><div class="fill" style="width:${Math.round((mine ? j.progress : 0) * 100)}%"></div></div>
+    <span class="small muted">Allt görs på datorn. Ett entimmesmöte tar ofta 10–40 minuter beroende på dator. Du kan använda appen under tiden.</span></div>`;
+}
+function renderMeeting() {
+  const done = M.status === "done";
+  $("#main").innerHTML = `<div class="pane">
+    <input class="titleinput" id="title" value="${esc(M.title)}" aria-label="Mötets namn">
+    <div class="small muted">${esc(fdate(M.createdAt))} · <span class="mono">${fmt(M.durationMs)}</span></div>
+    ${done ? `<div class="tabs" role="tablist">${[["talare","Talare"],["text","Text"],["protokoll","Protokoll"],["fraga","Fråga"]].map(([k, l]) =>
+      `<button role="tab" data-tab="${k}" aria-selected="${tab === k}">${l}</button>`).join("")}</div><section id="tabBody" class="stack"></section>` : `<div id="statusBox">${statusCard()}</div>`}
+    <div><button class="ghost" id="delBtn">Ta bort mötet</button></div>
+    <div class="card warn row" id="delConfirm" hidden><span style="flex:1">Ta bort mötet, ljudet och protokollet för gott? Sparade röster finns kvar.</span><button class="danger" id="delYes">Ta bort</button><button id="delNo">Avbryt</button></div>
+  </div>`;
+  let tt; $("#title").oninput = e => { clearTimeout(tt); tt = setTimeout(async () => { await api("meetings/" + M.id, { method: "PATCH", body: { title: e.target.value } }); refresh(); }, 600); };
+  $("#delBtn").onclick = () => $("#delConfirm").hidden = false;
+  $("#delNo").onclick = () => $("#delConfirm").hidden = true;
+  $("#delYes").onclick = async () => { await api("meetings/" + M.id, { method: "DELETE" }); M = null; await refresh(); go({ name: "new" }); toast("Mötet är borttaget."); };
+  wireRetry();
+  if (!done) return;
+  document.querySelectorAll("[data-tab]").forEach(b => b.onclick = () => { tab = b.dataset.tab; renderMeeting(); });
+  ({ talare: renderSpeakers, text: renderText, protokoll: renderProtocol, fraga: renderAsk })[tab]($("#tabBody"));
+}
+function wireRetry() { const r = $("#retry"); if (r) r.onclick = async () => { await api("meetings/" + M.id + "/process", { method: "POST" }); await refresh(); }; }
+const label = l => (M.speakerNames[l] || "").trim() || "Talare " + l;
+
+function renderSpeakers(body) {
+  const letters = Object.keys(M.speakerNames).sort();
+  body.innerHTML = `<p class="muted" style="margin:0">Appen hittade ${letters.length} röster. Rätta ett namn om det blev fel, så lär sig appen rösten till nästa möte.</p>
+    ${letters.map(l => {
+      const said = M.utterances.filter(u => u.speaker === l), talk = said.reduce((a, u) => a + u.end - u.start, 0);
+      const q = (said.find(u => u.text.length > 30) || said[0] || {}).text || "";
+      return `<div class="card spk"><span class="dot" style="background:${color(l)}">${l}</span>
+        <input data-l="${l}" value="${esc(M.speakerNames[l] || "")}" placeholder="Talare ${l}" aria-label="Namn för talare ${l}">
+        <span class="rest small muted">Pratade ${fmt(talk)} · ${said.length} inlägg</span>
+        ${q ? `<span class="rest" style="font-style:italic">“${esc(q.slice(0, 160))}${q.length > 160 ? "…" : ""}”</span>` : ""}</div>`; }).join("")}
+    <div><button class="primary" id="saveNames">Spara namnen</button></div>`;
+  $("#saveNames").onclick = async () => {
+    const names = {}; body.querySelectorAll("[data-l]").forEach(i => names[i.dataset.l] = i.value);
+    try { M = await api("meetings/" + M.id, { method: "PATCH", body: { speakerNames: names } }); toast("Namnen är sparade. Rösterna lärs in."); } catch (e) { toast(e.message); }
+  };
+}
+
+let audio = null;
+function renderText(body) {
+  body.innerHTML = `<p class="small muted" style="margin:0">Klicka på en tid för att lyssna från den punkten.</p>
+    <div>${M.utterances.map((u, i) => `<div class="utt"><div><div class="who" style="color:${color(u.speaker)}">${esc(label(u.speaker))}</div>
+      <button class="ts" data-t="${u.start}">${fmt(u.start)} ▶</button></div><p>${esc(u.text)}</p></div>`).join("")}</div>
+    <div class="player" id="player" hidden><span id="pt" class="mono" style="flex:1"></span><button id="pp">Pausa</button></div>`;
+  body.querySelectorAll("[data-t]").forEach(b => b.onclick = () => {
+    if (!audio) { audio = new Audio(); audio.ontimeupdate = () => { const p = $("#pt"); if (p) p.textContent = "Spelar " + fmt(audio.currentTime * 1000); }; audio.onpause = () => { const p = $("#player"); if (p) p.hidden = true; }; }
+    if (!audio.src.endsWith("/meetings/" + M.id + "/audio")) audio.src = "/api/meetings/" + M.id + "/audio";
+    audio.currentTime = b.dataset.t / 1000; audio.play(); $("#player").hidden = false;
+  });
+  $("#pp").onclick = () => audio && audio.pause();
+}
+
+function protoText() {
+  const p = M.protocol || {}, L = ["PROTOKOLL – " + (p.titel || M.title), "Längd: " + fmt(M.durationMs)];
+  if (p.deltagare?.length) L.push("Närvarande: " + p.deltagare.join(", "));
+  L.push("", "SAMMANFATTNING", p.sammanfattning || "");
+  (p.punkter || []).forEach((x, i) => L.push("", "§ " + (i + 1) + " " + (x.rubrik || ""), x.text || ""));
+  if (p.beslut?.length) L.push("", "BESLUT", ...p.beslut.map(b => "• " + b));
+  if (p.atgarder?.length) L.push("", "ÅTGÄRDER", ...p.atgarder.map(a => "• " + a.vad + " – " + (a.vem || "Ej angivet") + " – " + (a.nar || "Ej angivet")));
+  if (p.oppna_fragor?.length) L.push("", "ÖPPNA FRÅGOR", ...p.oppna_fragor.map(b => "• " + b));
+  if (p.nasta_mote) L.push("", "Nästa möte: " + p.nasta_mote);
+  return L.join("\n");
+}
+function llmReady() { return !!S.models[S.settings.llm || "gemma-3-4b"]?.have; }
+function renderProtocol(body) {
+  const j = S.job, busy = (j && j.id === M.id && j.kind === "protocol") || M.protocolStatus === "queued" || M.protocolStatus === "working";
+  if (!llmReady()) { body.innerHTML = `<div class="card"><span>Protokollet skrivs av en språkmodell på datorn. Ladda ner den under Inställningar (ca 2,5 GB).</span><div><button class="primary" id="goSet">Öppna inställningar</button></div></div>`; $("#goSet").onclick = () => go({ name: "settings" }); return; }
+  if (busy) { body.innerHTML = `<div class="card"><b>${esc(j && j.id === M.id ? j.step : "Väntar på tur")}…</b><span class="small muted">Det tar några minuter. Du kan göra annat under tiden.</span></div>`; return; }
+  const p = M.protocol;
+  if (!p) {
+    body.innerHTML = `${M.protocolError ? `<div class="card warn">${esc(M.protocolError)}</div>` : ""}<div class="card"><span>Inget protokoll än.</span><div><button class="primary" id="mk">Skriv protokoll</button></div></div>`;
+    $("#mk").onclick = makeProto; return;
+  }
+  const arr = v => Array.isArray(v) ? v : [];
+  body.innerHTML = `<article class="card proto">
+    <div class="head"><div class="label">Protokoll</div><h2>${esc(p.titel || M.title)}</h2>
+      ${arr(p.deltagare).length ? `<div class="small muted">Närvarande: ${arr(p.deltagare).map(esc).join(", ")}</div>` : ""}</div>
+    ${p.sammanfattning ? `<div><div class="label">Sammanfattning</div><p style="margin:4px 0 0">${esc(p.sammanfattning)}</p></div>` : ""}
+    ${arr(p.punkter).map((x, i) => `<div class="para"><span class="no">§ ${i + 1}</span><div><h3>${esc(x.rubrik)} ${x.tid ? `<span class="mono small muted">${esc(x.tid)}</span>` : ""}</h3><p>${esc(x.text)}</p></div></div>`).join("")}
+    ${arr(p.beslut).length ? `<div><div class="label">Beslut</div><ul>${arr(p.beslut).map(b => `<li>${esc(b)}</li>`).join("")}</ul></div>` : ""}
+    ${arr(p.atgarder).length ? `<div><div class="label">Åtgärder</div><table><thead><tr><th>Vad</th><th>Vem</th><th>När</th></tr></thead><tbody>${arr(p.atgarder).map(a => `<tr><td>${esc(a.vad)}</td><td>${esc(a.vem)}</td><td>${esc(a.nar)}</td></tr>`).join("")}</tbody></table></div>` : ""}
+    ${arr(p.oppna_fragor).length ? `<div><div class="label">Öppna frågor</div><ul>${arr(p.oppna_fragor).map(b => `<li>${esc(b)}</li>`).join("")}</ul></div>` : ""}
+    ${p.nasta_mote ? `<div><div class="label">Nästa möte</div><p style="margin:4px 0 0">${esc(p.nasta_mote)}</p></div>` : ""}
+    <span class="small muted">Skrivet av en språkmodell på datorn. Kontrollera namn och siffror innan du skickar det vidare.</span>
+  </article>
+  <div class="row"><button class="primary" id="copy">Kopiera</button><button id="save">Spara som textfil</button><button class="ghost" id="mk">Skriv om</button></div>`;
+  $("#copy").onclick = () => navigator.clipboard.writeText(protoText()).then(() => toast("Protokollet är kopierat."), () => toast("Kunde inte kopiera."));
+  $("#save").onclick = async () => { try { const r = await api("meetings/" + M.id + "/export", { method: "POST" }); toast("Sparat i " + r.path); } catch (e) { toast(e.message); } };
+  $("#mk").onclick = makeProto;
+}
+async function makeProto() { await api("meetings/" + M.id + "/protocol", { method: "POST" }); M = await api("meetings/" + M.id); await refresh(); renderMeeting(); }
+
+/* ---------- Frågor ---------- */
+let asking = false;
+function renderAsk(body, all = false) {
+  const hist = all ? globalChat : (M.chat || []);
+  if (!llmReady()) { body.innerHTML = `<div class="card"><span>Frågor besvaras av en språkmodell på datorn. Ladda ner den under Inställningar.</span><div><button class="primary" id="goSet">Öppna inställningar</button></div></div>`; $("#goSet").onclick = () => go({ name: "settings" }); return; }
+  body.innerHTML = `<div class="chat" id="chat">${hist.map(h => `<div class="msg ${h.role === "user" ? "user" : "ai"}">${esc(h.text)}</div>`).join("")}</div>
+    ${hist.length ? "" : `<div class="sugg">${["Vilka beslut togs?","Vem ska göra vad, och när?","Vad sa vi om budgeten?","Vad är fortfarande oklart?"].map(s => `<button>${esc(s)}</button>`).join("")}</div>`}
+    <form class="ask" id="askForm"><textarea id="q" rows="1" placeholder="Skriv en fråga…" aria-label="Fråga"></textarea><button class="primary" type="submit" id="askBtn">Fråga</button></form>
+    ${!all && hist.length ? `<div><button class="ghost" id="clr">Rensa frågorna</button></div>` : ""}`;
+  const q = $("#q"), form = $("#askForm"), chat = $("#chat");
+  body.querySelectorAll(".sugg button").forEach(b => b.onclick = () => { q.value = b.textContent; form.requestSubmit(); });
+  q.onkeydown = e => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); form.requestSubmit(); } };
+  const clr = $("#clr"); if (clr) clr.onclick = async () => { await api("meetings/" + M.id + "/chat", { method: "DELETE" }); M.chat = []; renderMeeting(); };
+  form.onsubmit = async e => {
+    e.preventDefault();
+    const question = q.value.trim(); if (!question || asking) return;
+    asking = true; q.value = "";
+    chat.insertAdjacentHTML("beforeend", `<div class="msg user">${esc(question)}</div><div class="msg ai" id="pending">Tänker…</div>`);
+    const btn = $("#askBtn"); btn.textContent = "Stoppa"; btn.type = "button"; btn.onclick = () => api("ask/stop", { method: "POST" });
+    try {
+      const { id } = await api("ask", { method: "POST", body: { question, meetingId: all ? null : M.id, history: all ? globalChat : [] } });
+      for (;;) {
+        await new Promise(r => setTimeout(r, 400));
+        const a = await api("ask/" + id);
+        const pe = $("#pending"); if (pe && a.text) pe.textContent = a.text;
+        if (a.done) {
+          if (a.error) { if (pe) pe.textContent = "Det gick inte att svara: " + a.error; }
+          else if (all) globalChat.push({ role: "user", text: question }, { role: "assistant", text: a.text });
+          else M = await api("meetings/" + M.id);
+          break;
+        }
+      }
+    } catch (err) { toast(err.message); }
+    asking = false;
+    if (all) renderAsk(body, true); else if (view.name === "meeting" && tab === "fraga") renderMeeting();
+  };
+}
+
+/* ---------- Inställningar ---------- */
+function renderSettings() {
+  const md = S.models, s = S.settings;
+  const size = mb => mb >= 1000 ? (mb / 1000).toFixed(1).replace(".", ",") + " GB" : mb + " MB";
+  const row = k => { const m = md[k]; return `<div class="card"><div class="row"><b style="flex:1">${esc(m.name)}</b>${m.have ? `<span class="chip ok">Nedladdad</span>` : ""}</div>
+      <span class="small muted">${esc(m.purpose)} · ${size(m.sizeMb)}</span>
+      ${m.active ? `<div class="track"><div class="fill" style="width:${Math.round((m.progress || 0) * 100)}%"></div></div><span class="small muted">Laddar ner ${Math.round((m.progress || 0) * 100)} %</span>`
+        : m.have ? `<div><button class="ghost" data-del="${k}">Ta bort</button></div>` : `<div><button class="primary" data-dl="${k}">Ladda ner</button></div>`}
+      ${m.error ? `<span class="small" style="color:var(--rec)">${esc(m.error)}</span>` : ""}</div>`; };
+  $("#main").innerHTML = `<div class="pane">
+    <h2>Inställningar</h2>
+    <p class="muted" style="margin:0">Allt körs på den här datorn. Modellerna laddas ner en gång, och sedan behövs inget internet. Inget ljud lämnar datorn.</p>
+    <div class="label">Tal till text</div>
+    <label class="row"><span style="flex:1">Använd</span><select id="whisperSel"><option value="small" ${s.whisper === "small" ? "selected" : ""}>KB-Whisper small (snabb)</option><option value="medium" ${s.whisper === "medium" ? "selected" : ""}>KB-Whisper medium (bättre, långsammare)</option></select></label>
+    ${row("whisper-" + (s.whisper || "small"))}
+    <div class="label">Röster</div>${row("segmentation")}${row("embedding")}
+    <div class="label">Protokoll och frågor</div>
+    <label class="row"><span style="flex:1">Använd</span><select id="llmSel"><option value="gemma-3-4b" ${s.llm === "gemma-3-4b" ? "selected" : ""}>Gemma 3 4B (8 GB minne)</option><option value="gemma-3-12b" ${s.llm === "gemma-3-12b" ? "selected" : ""}>Gemma 3 12B (16 GB minne, bättre)</option></select></label>
+    ${row(s.llm || "gemma-3-4b")}
+    <div class="label">Mikrofon</div>
+    <select id="micSel"><option value="">Standardmikrofonen</option></select>
+    <div class="label">Sparade röster</div>
+    ${S.voices.length ? S.voices.map(v => `<div class="card row"><span style="flex:1"><b>${esc(v.name)}</b><br><span class="small muted">Inlärd från ${Math.round(v.samples)} tillfällen</span></span><button class="ghost" data-forget="${esc(v.name)}">Glöm</button></div>`).join("")
+      : `<div class="card"><span class="muted">Inga röster än. De sparas när någon säger “Jag heter …” på ett möte, eller när du skriver in ett namn under Talare.</span></div>`}
+  </div>`;
+  document.querySelectorAll("[data-dl]").forEach(b => b.onclick = async () => { await api("models/" + b.dataset.dl + "/download", { method: "POST" }); refresh(); });
+  document.querySelectorAll("[data-del]").forEach(b => b.onclick = async () => { await api("models/" + b.dataset.del, { method: "DELETE" }); refresh(); });
+  document.querySelectorAll("[data-forget]").forEach(b => b.onclick = async () => { await api("voices/" + encodeURIComponent(b.dataset.forget), { method: "DELETE" }); refresh(); });
+  $("#whisperSel").onchange = async e => { await api("settings", { method: "POST", body: { whisper: e.target.value } }); refresh(); };
+  $("#llmSel").onchange = async e => { await api("settings", { method: "POST", body: { llm: e.target.value } }); refresh(); };
+  api("mics").then(ms => { const sel = $("#micSel"); if (!sel) return; ms.forEach(m => sel.insertAdjacentHTML("beforeend", `<option value="${m.id}" ${S.settings.micDevice === m.id ? "selected" : ""}>${esc(m.name)}</option>`));
+    sel.onchange = () => api("settings", { method: "POST", body: { micDevice: sel.value === "" ? null : Number(sel.value) } }); }).catch(() => {});
+}
+
+/* ---------- Navigering och uppdatering ---------- */
+function go(v) { view = v; renderList(); render(); }
+function render() {
+  if (view.name === "settings") return renderSettings();
+  if (view.name === "askAll") { $("#main").innerHTML = `<div class="pane"><h2>Fråga om alla möten</h2><section id="ab" class="stack"></section></div>`; return renderAsk($("#ab"), true); }
+  if (view.name === "meeting" && M) return renderMeeting();
+  renderNew();
+}
+$("#newBtn").onclick = () => go({ name: "new" });
+$("#settingsBtn").onclick = () => go({ name: "settings" });
+$("#askAllBtn").onclick = () => go({ name: "askAll" });
+
+let lastSig = "";
+async function refresh() {
+  try { S = await api("state"); } catch { return; }
+  renderList();
+  // Rita bara om när något viktigt ändrats, så att det man skriver inte försvinner
+  const mm = view.name === "meeting" && S.meetings.find(m => m.id === view.id);
+  const sig = JSON.stringify([view, S.recording.active, S.recording.paused, mm && [mm.status, mm.protocolStatus, mm.hasProtocol],
+    S.job && S.job.id === view.id ? [S.job.step, Math.round(S.job.progress * 50)] : null,
+    view.name === "settings" ? [S.models, S.voices.length, S.settings] : null]);
+  if (view.name === "meeting" && mm && M && (mm.status !== M.status || mm.protocolStatus !== M.protocolStatus || mm.hasProtocol !== !!M.protocol)) M = await api("meetings/" + view.id);
+  if (sig !== lastSig) {
+    lastSig = sig;
+    if (view.name === "meeting" && M && M.status !== "done") { const b = $("#statusBox"); if (b) { b.innerHTML = statusCard(); wireRetry(); } else render(); }
+    else if (!(view.name === "askAll" || (view.name === "meeting" && tab === "fraga") || (view.name === "meeting" && tab === "talare" && M?.status === "done" && document.activeElement?.tagName === "INPUT"))) render();
+  }
+  if (view.name === "new") tickRecorder();
+}
+refresh().then(() => { if (S.recording.active) go({ name: "new" }); else if (needModels()) go({ name: "settings" }); });
+setInterval(refresh, 700);
+</script>
+</body>
+</html>

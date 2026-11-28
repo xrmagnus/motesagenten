@@ -1,0 +1,12 @@
+faster-whisper==1.2.1
+sherpa-onnx==2.0.3
+llama-cpp-python==0.3.38
+sounddevice==0.5.6
+numpy==2.5.5
+av==19.0.2
+fastapi==0.165.0
+uvicorn==0.54.0
+python-multipart==0.0.34
+pywebview==6.2.1
+huggingface_hub==2.5.0
+tqdm==4.70.1
