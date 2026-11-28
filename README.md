@@ -4,7 +4,7 @@ Ett Windows-program som spelar in möten, skriver ut vad som sades, känner igen
 
 ## Installera
 
-1. Ladda ner `MotesAgenten-Setup.exe` (från GitHub: fliken **Actions** → senaste körningen av **Bygg Windows-app** → `MotesAgenten-Setup`, packa upp zip-filen).
+1. Ladda ner [`MotesAgenten-Setup.exe`](https://github.com/xrmagnus/motesagenten/releases/latest/download/MotesAgenten-Setup.exe) (senaste versionen finns alltid under **Releases**).
 2. Dubbelklicka på filen. Windows visar troligen "Windows skyddade datorn", eftersom programmet inte är signerat med ett köpt certifikat. Klicka **Mer information** → **Kör ändå**.
 3. Installationen kräver inga administratörsrättigheter.
 4. Första gången: öppna **Inställningar** och ladda ner modellerna (ca 550 MB för text och röster, plus 2,5 GB för protokoll och frågor). Det görs en gång.
