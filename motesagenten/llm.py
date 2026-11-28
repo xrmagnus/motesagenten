@@ -31,6 +31,11 @@ def _get(key: str):
     return _llm
 
 
+def get_model(key: str):
+    with _lock:
+        return _get(key)
+
+
 def stop():
     _stop.set()
 
@@ -87,17 +92,29 @@ def _json(text: str) -> dict:
         return json.loads(re.sub(r",\s*([}\]])", r"\1", raw))  # små modeller lämnar ibland ett kommatecken för mycket
 
 
-def make_protocol(key: str, m: dict, on_step) -> dict:
+def make_protocol(key: str, m: dict, on_step, on_progress=None) -> dict:
+    """on_progress(0–1) uppskattar hur långt arbetet kommit. Varje del räknas lika, och inom en del
+    räknas den text modellen skrivit hittills mot en ungefärlig längd."""
+    on_progress = on_progress or (lambda p: None)
+    get_model(key)  # laddas först, så att den tiden inte räknas som skrivande
     parts = chunks(transcript_text(m))
     notes = parts[0] if parts else ""
+    total = len(parts) + 1 if len(parts) > 1 else 1
+
+    def part_progress(i: int, expected_chars: int):
+        return lambda acc: on_progress(min(0.99, (i + min(0.95, len(acc) / expected_chars)) / total))
+
     if len(parts) > 1:
         ns = []
         for i, p in enumerate(parts):
             on_step(f"Läser del {i + 1} av {len(parts)}")
+            on_progress(i / total)
             ns.append(chat(key, [{"role": "system", "content": SYS}, {"role": "user", "content":
-                f"Här är del {i + 1} av ett mötestranskript. Skriv korta stödanteckningar: vad som diskuterades och av vem, beslut, och vem som ska göra vad och när. Behåll tidsmarkeringar [mm:ss].\n\n{p}"}], 900))
+                f"Här är del {i + 1} av ett mötestranskript. Skriv korta stödanteckningar: vad som diskuterades och av vem, beslut, och vem som ska göra vad och när. Behåll tidsmarkeringar [mm:ss].\n\n{p}"}], 900,
+                part_progress(i, 1800)))
         notes = "\n".join(f"--- Del {i + 1} ---\n{n}" for i, n in enumerate(ns))
     on_step("Skriver protokollet")
+    on_progress((total - 1) / total)
     people = ", ".join(label(m, l) for l in sorted((m.get("speakerNames") or {}).keys()))
     out = chat(key, [{"role": "system", "content": SYS}, {"role": "user", "content": f"""Skriv ett mötesprotokoll utifrån underlaget. Mötet hette "{m['title']}" och var {fmt_time(m.get('durationMs', 0))} långt.
 Deltagare: {people}.
@@ -106,7 +123,8 @@ Svara bara med JSON i exakt denna form:
 {{"titel": "kort rubrik", "deltagare": ["..."], "sammanfattning": "3-5 meningar", "punkter": [{{"rubrik": "...", "text": "1-3 meningar", "tid": "mm:ss"}}], "beslut": ["..."], "atgarder": [{{"vad": "...", "vem": "namn eller Ej angivet", "nar": "datum eller Ej angivet"}}], "oppna_fragor": ["..."], "nasta_mote": ""}}
 
 Underlag:
-{notes}"""}], 2000)
+{notes}"""}], 2000, part_progress(total - 1, 2500))
+    on_progress(1.0)
     p = _json(out)
     p["skapad"] = time.strftime("%Y-%m-%dT%H:%M:%S")
     return p

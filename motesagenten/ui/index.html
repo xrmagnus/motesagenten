@@ -74,6 +74,16 @@ main{overflow:auto;min-width:0}
 .spk input{font-size:1.05rem}
 .spk .rest{grid-column:2}
 .utt{display:grid;grid-template-columns:150px 1fr;gap:4px 16px;padding:8px 0;border-bottom:1px solid var(--line)}
+.pbar{display:flex;flex-direction:column;gap:6px}
+.track.indet .fill{width:30%!important;animation:indet 1.5s ease-in-out infinite}
+@keyframes indet{0%{transform:translateX(-110%)}100%{transform:translateX(340%)}}
+.fill.live{background-image:linear-gradient(90deg,transparent 0,rgba(255,255,255,.28) 50%,transparent 100%);background-size:200% 100%;animation:shine 1.8s linear infinite}
+@keyframes shine{0%{background-position:150% 0}100%{background-position:-50% 0}}
+@media (prefers-reduced-motion:reduce){.track.indet .fill,.fill.live{animation:none}.track.indet .fill{width:100%!important;opacity:.45}}
+.busy{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);width:min(440px,calc(100% - 32px));background:var(--surface);border:1px solid var(--line);border-radius:var(--r);padding:14px 16px;box-shadow:0 8px 30px rgba(0,0,0,.18);z-index:20}
+.meter{display:flex;align-items:flex-end;gap:3px;height:72px;padding:10px 12px;background:var(--surface);border:1px solid var(--line);border-radius:var(--r)}
+.meter i{flex:1;min-height:2px;background:var(--ok);border-radius:2px 2px 0 0;transition:height .08s linear}
+.meter i.hi{background:#c99700}.meter i.clip{background:var(--rec)}
 .utt .who{font-weight:700;overflow:hidden;text-overflow:ellipsis}
 .utt .ts{background:none;border:0;padding:0;min-height:0;color:var(--accent);font-family:var(--f-mono);font-size:.82rem}
 .utt p{margin:0;min-width:0;overflow-wrap:anywhere}
@@ -126,6 +136,27 @@ async function api(path, opts = {}) {
   if (!r.ok) { let d = ""; try { d = (await r.json()).detail; } catch {} throw new Error(d || "Fel " + r.status); }
   return r.json();
 }
+
+/* ---------- Förloppsstaplar ---------- */
+// Klockan för varje steg startar när steget först syns, så att tid och återstående tid kan visas.
+const clocks = {};
+function secs(s) { s = Math.round(s); return s < 60 ? s + " s" : Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0"); }
+function left(s) { return s < 50 ? "under en minut kvar" : "ca " + Math.round(s / 60) + " min kvar"; }
+function bar(key, p, label = "") {
+  const t0 = clocks[key] ??= Date.now(), el = (Date.now() - t0) / 1000, known = p !== null && p !== undefined;
+  let info = secs(el);
+  if (known && p > 0.03 && p < 1 && el > 5) info += " · " + left(el * (1 - p) / p);
+  return `<div class="pbar"><div class="track${known ? "" : " indet"}" role="progressbar" aria-label="${esc(label || "Förlopp")}" ${known ? `aria-valuenow="${Math.round(p * 100)}" aria-valuemin="0" aria-valuemax="100"` : ""}>
+    <div class="fill live" style="width:${known ? Math.max(1, Math.round(p * 100)) : 100}%"></div></div>
+    <div class="row small muted"><span style="flex:1">${esc(label)}</span><span class="mono">${known ? Math.round(p * 100) + " % · " : ""}${info}</span></div></div>`;
+}
+// Stapel för bakgrundsjobbet (bearbetning eller protokoll) för det öppna mötet
+function jobBar(kind) {
+  const j = S.job, mine = j && M && j.id === M.id && j.kind === kind;
+  if (!mine) return `<b>Väntar på tur</b><span class="small muted">Startar när det som körs nu är klart.</span>`;
+  return `<b>${esc(j.step)}…</b>${bar(j.id + j.kind + j.step, j.progress, j.steps ? `Steg ${j.stepNo} av ${j.steps}` : "")}`;
+}
+function updateBars() { const jb = $("#jobBar"); if (jb) jb.innerHTML = jobBar(jb.dataset.kind); }
 
 let S = null;               // senaste /api/state
 let view = { name: "new" }; // new | meeting | settings | askAll
@@ -195,10 +226,23 @@ function tickRecorder() {
 }
 $("#fileIn").onchange = async e => {
   const f = e.target.files[0]; if (!f) return;
-  toast("Läser in " + f.name + "…");
-  const fd = new FormData(); fd.append("file", f);
-  try { const m = await api("import", { method: "POST", body: fd }); await refresh(); openMeeting(m.id); } catch (err) { toast(err.message); }
   e.target.value = "";
+  const box = document.createElement("div"); box.className = "busy stack"; box.style.gap = "8px"; document.body.append(box);
+  const key = "imp" + Date.now(); let p = 0, phase = "Kopierar " + f.name;
+  const draw = () => { box.innerHTML = `<b>${esc(phase)}…</b>${bar(key + phase, p, p === null ? "Gör om ljudet till rätt format" : "")}`; };
+  draw(); const tick = setInterval(draw, 500);
+  try {
+    const m = await new Promise((resolve, reject) => {
+      const x = new XMLHttpRequest(); x.open("POST", "/api/import");
+      x.upload.onprogress = ev => { if (ev.lengthComputable) p = ev.loaded / ev.total; };
+      x.upload.onload = () => { phase = "Läser in ljudet"; p = null; draw(); };
+      x.onload = () => { let d = {}; try { d = JSON.parse(x.responseText); } catch {} x.status < 300 ? resolve(d) : reject(new Error(d.detail || "Fel " + x.status)); };
+      x.onerror = () => reject(new Error("Filen kunde inte skickas."));
+      const fd = new FormData(); fd.append("file", f); x.send(fd);
+    });
+    await refresh(); openMeeting(m.id);
+  } catch (err) { toast(err.message); }
+  finally { clearInterval(tick); box.remove(); }
 };
 
 /* ---------- Möte ---------- */
@@ -212,7 +256,7 @@ function statusCard() {
   const j = S.job, mine = j && j.id === M.id && j.kind === "process";
   if (M.status === "error") return `<div class="card warn"><span>${esc(M.error || "Något gick fel.")}</span><div><button id="retry">Försök igen</button></div></div>`;
   if (M.status === "recorded" && !mine) return `<div class="card"><span>Inspelningen är sparad men inte bearbetad.</span><div><button class="primary" id="retry">Bearbeta nu</button></div></div>`;
-  return `<div class="card"><b>${esc(mine ? j.step : "Väntar på tur")}</b><div class="track"><div class="fill" style="width:${Math.round((mine ? j.progress : 0) * 100)}%"></div></div>
+  return `<div class="card"><div id="jobBar" data-kind="process" class="stack" style="gap:8px">${jobBar("process")}</div>
     <span class="small muted">Allt görs på datorn. Ett entimmesmöte tar ofta 10–40 minuter beroende på dator. Du kan använda appen under tiden.</span></div>`;
 }
 function renderMeeting() {
@@ -256,7 +300,7 @@ function renderSpeakers(body) {
 
 let audio = null;
 function renderText(body) {
-  body.innerHTML = `<p class="small muted" style="margin:0">Klicka på en tid för att lyssna från den punkten.</p>
+  body.innerHTML = `<div class="row"><span class="small muted" style="flex:1">Klicka på en tid för att lyssna från den punkten.</span>${exportButtons("text")}</div>
     <div>${M.utterances.map((u, i) => `<div class="utt"><div><div class="who" style="color:${color(u.speaker)}">${esc(label(u.speaker))}</div>
       <button class="ts" data-t="${u.start}">${fmt(u.start)} ▶</button></div><p>${esc(u.text)}</p></div>`).join("")}</div>
     <div class="player" id="player" hidden><span id="pt" class="mono" style="flex:1"></span><button id="pp">Pausa</button></div>`;
@@ -266,6 +310,20 @@ function renderText(body) {
     audio.currentTime = b.dataset.t / 1000; audio.play(); $("#player").hidden = false;
   });
   $("#pp").onclick = () => audio && audio.pause();
+  wireExport(body);
+}
+
+function exportButtons(what) {
+  return `<span class="row"><span class="small muted">Spara som</span><button data-exp="${what}:docx">Word</button><button data-exp="${what}:pdf">PDF</button><button data-exp="${what}:txt">Textfil</button></span>`;
+}
+function wireExport(root) {
+  root.querySelectorAll("[data-exp]").forEach(b => b.onclick = async () => {
+    const [what, fmt] = b.dataset.exp.split(":");
+    b.disabled = true;
+    try { const r = await api("meetings/" + M.id + "/export", { method: "POST", body: { what, fmt } }); toast("Sparat i " + r.path); }
+    catch (e) { toast(e.message); }
+    finally { b.disabled = false; }
+  });
 }
 
 function protoText() {
@@ -282,8 +340,8 @@ function protoText() {
 function llmReady() { return !!S.models[S.settings.llm || "gemma-3-4b"]?.have; }
 function renderProtocol(body) {
   const j = S.job, busy = (j && j.id === M.id && j.kind === "protocol") || M.protocolStatus === "queued" || M.protocolStatus === "working";
-  if (!llmReady()) { body.innerHTML = `<div class="card"><span>Protokollet skrivs av en språkmodell på datorn. Ladda ner den under Inställningar (ca 2,5 GB).</span><div><button class="primary" id="goSet">Öppna inställningar</button></div></div>`; $("#goSet").onclick = () => go({ name: "settings" }); return; }
-  if (busy) { body.innerHTML = `<div class="card"><b>${esc(j && j.id === M.id ? j.step : "Väntar på tur")}…</b><span class="small muted">Det tar några minuter. Du kan göra annat under tiden.</span></div>`; return; }
+  if (!llmReady() && !M.protocol) { body.innerHTML = `<div class="card"><span>Protokollet skrivs av en språkmodell på datorn. Ladda ner den under Inställningar (ca 2,5 GB).</span><div><button class="primary" id="goSet">Öppna inställningar</button></div></div>`; $("#goSet").onclick = () => go({ name: "settings" }); return; }
+  if (busy) { body.innerHTML = `<div class="card"><div id="jobBar" data-kind="protocol" class="stack" style="gap:8px">${jobBar("protocol")}</div><span class="small muted">Språkmodellen läser hela mötet, så det tar några minuter. Tiden som återstår är en uppskattning. Du kan göra annat under tiden.</span></div>`; return; }
   const p = M.protocol;
   if (!p) {
     body.innerHTML = `${M.protocolError ? `<div class="card warn">${esc(M.protocolError)}</div>` : ""}<div class="card"><span>Inget protokoll än.</span><div><button class="primary" id="mk">Skriv protokoll</button></div></div>`;
@@ -301,9 +359,9 @@ function renderProtocol(body) {
     ${p.nasta_mote ? `<div><div class="label">Nästa möte</div><p style="margin:4px 0 0">${esc(p.nasta_mote)}</p></div>` : ""}
     <span class="small muted">Skrivet av en språkmodell på datorn. Kontrollera namn och siffror innan du skickar det vidare.</span>
   </article>
-  <div class="row"><button class="primary" id="copy">Kopiera</button><button id="save">Spara som textfil</button><button class="ghost" id="mk">Skriv om</button></div>`;
+  <div class="row"><button class="primary" id="copy">Kopiera</button>${exportButtons("protocol")}<span style="flex:1"></span><button class="ghost" id="mk">Skriv om</button></div>`;
   $("#copy").onclick = () => navigator.clipboard.writeText(protoText()).then(() => toast("Protokollet är kopierat."), () => toast("Kunde inte kopiera."));
-  $("#save").onclick = async () => { try { const r = await api("meetings/" + M.id + "/export", { method: "POST" }); toast("Sparat i " + r.path); } catch (e) { toast(e.message); } };
+  wireExport(body);
   $("#mk").onclick = makeProto;
 }
 async function makeProto() { await api("meetings/" + M.id + "/protocol", { method: "POST" }); M = await api("meetings/" + M.id); await refresh(); renderMeeting(); }
@@ -325,14 +383,17 @@ function renderAsk(body, all = false) {
     e.preventDefault();
     const question = q.value.trim(); if (!question || asking) return;
     asking = true; q.value = "";
-    chat.insertAdjacentHTML("beforeend", `<div class="msg user">${esc(question)}</div><div class="msg ai" id="pending">Tänker…</div>`);
+    chat.insertAdjacentHTML("beforeend", `<div class="msg user">${esc(question)}</div><div class="msg ai" id="pending"><span id="pendTxt">Läser mötet…</span><div id="pendBar" style="margin-top:8px;min-width:220px"></div></div>`);
     const btn = $("#askBtn"); btn.textContent = "Stoppa"; btn.type = "button"; btn.onclick = () => api("ask/stop", { method: "POST" });
     try {
       const { id } = await api("ask", { method: "POST", body: { question, meetingId: all ? null : M.id, history: all ? globalChat : [] } });
       for (;;) {
         await new Promise(r => setTimeout(r, 400));
         const a = await api("ask/" + id);
-        const pe = $("#pending"); if (pe && a.text) pe.textContent = a.text;
+        const pt = $("#pendTxt"), pb = $("#pendBar");
+        if (pt && a.text) pt.textContent = a.text;
+        if (pb) pb.innerHTML = a.done ? "" : bar("ask" + id + !!a.text, null, a.text ? "Skriver svaret" : "Läser mötet och tänker");
+        const pe = $("#pending");
         if (a.done) {
           if (a.error) { if (pe) pe.textContent = "Det gick inte att svara: " + a.error; }
           else if (all) globalChat.push({ role: "user", text: question }, { role: "assistant", text: a.text });
@@ -352,7 +413,7 @@ function renderSettings() {
   const size = mb => mb >= 1000 ? (mb / 1000).toFixed(1).replace(".", ",") + " GB" : mb + " MB";
   const row = k => { const m = md[k]; return `<div class="card"><div class="row"><b style="flex:1">${esc(m.name)}</b>${m.have ? `<span class="chip ok">Nedladdad</span>` : ""}</div>
       <span class="small muted">${esc(m.purpose)} · ${size(m.sizeMb)}</span>
-      ${m.active ? `<div class="track"><div class="fill" style="width:${Math.round((m.progress || 0) * 100)}%"></div></div><span class="small muted">Laddar ner ${Math.round((m.progress || 0) * 100)} %</span>`
+      ${m.active ? bar("dl" + k, m.progress || 0, "Laddar ner " + size(Math.round(m.sizeMb * (m.progress || 0))) + " av " + size(m.sizeMb))
         : m.have ? `<div><button class="ghost" data-del="${k}">Ta bort</button></div>` : `<div><button class="primary" data-dl="${k}">Ladda ner</button></div>`}
       ${m.error ? `<span class="small" style="color:var(--rec)">${esc(m.error)}</span>` : ""}</div>`; };
   $("#main").innerHTML = `<div class="pane">
@@ -367,6 +428,8 @@ function renderSettings() {
     ${row(s.llm || "gemma-3-4b")}
     <div class="label">Mikrofon</div>
     <select id="micSel"><option value="">Standardmikrofonen</option></select>
+    <div class="meter" id="meter" role="meter" aria-label="Mikrofonens inspelningsvolym" aria-valuemin="0" aria-valuemax="100"></div>
+    <span class="small muted" id="meterHint">Prata för att se inspelningsvolymen.</span>
     <div class="label">Sparade röster</div>
     ${S.voices.length ? S.voices.map(v => `<div class="card row"><span style="flex:1"><b>${esc(v.name)}</b><br><span class="small muted">Inlärd från ${Math.round(v.samples)} tillfällen</span></span><button class="ghost" data-forget="${esc(v.name)}">Glöm</button></div>`).join("")
       : `<div class="card"><span class="muted">Inga röster än. De sparas när någon säger “Jag heter …” på ett möte, eller när du skriver in ett namn under Talare.</span></div>`}
@@ -377,7 +440,42 @@ function renderSettings() {
   $("#whisperSel").onchange = async e => { await api("settings", { method: "POST", body: { whisper: e.target.value } }); refresh(); };
   $("#llmSel").onchange = async e => { await api("settings", { method: "POST", body: { llm: e.target.value } }); refresh(); };
   api("mics").then(ms => { const sel = $("#micSel"); if (!sel) return; ms.forEach(m => sel.insertAdjacentHTML("beforeend", `<option value="${m.id}" ${S.settings.micDevice === m.id ? "selected" : ""}>${esc(m.name)}</option>`));
-    sel.onchange = () => api("settings", { method: "POST", body: { micDevice: sel.value === "" ? null : Number(sel.value) } }); }).catch(() => {});
+    sel.onchange = async () => { const device = sel.value === "" ? null : Number(sel.value); meterHist = [];
+      await api("settings", { method: "POST", body: { micDevice: device } }); api("mics/monitor", { method: "POST", body: { device } }).catch(() => {}); }; }).catch(() => {});
+  startMeter();
+  drawMeter();
+}
+
+/* Nivåmätare: visar vald mikrofons inspelningsvolym som staplar (senaste ca 4 sekunderna) */
+const BARS = 40;
+let meterTimer = null, meterHist = [], meterInfo = { error: null };
+function startMeter() {
+  if (meterTimer) return;
+  api("mics/monitor", { method: "POST", body: { device: S.settings.micDevice ?? null } }).catch(() => {});
+  meterTimer = setInterval(async () => {
+    if (view.name !== "settings") return stopMeter();
+    try { meterInfo = await api("mics/level"); } catch { return; }
+    meterHist.push(meterInfo.level || 0); if (meterHist.length > BARS) meterHist.shift();
+    drawMeter();
+  }, 100);
+}
+function stopMeter() { clearInterval(meterTimer); meterTimer = null; meterHist = []; api("mics/monitor", { method: "DELETE" }).catch(() => {}); }
+function drawMeter() {
+  const el = $("#meter"); if (!el) return;
+  if (el.children.length !== BARS) el.innerHTML = "<i></i>".repeat(BARS);
+  const pad = BARS - meterHist.length;
+  [...el.children].forEach((b, i) => { const v = i < pad ? 0 : meterHist[i - pad];
+    b.style.height = Math.max(2, Math.round(v * 100)) + "%"; b.className = v > 0.92 ? "clip" : v > 0.75 ? "hi" : ""; });
+  const last = meterHist.at(-1) || 0; el.setAttribute("aria-valuenow", Math.round(last * 100));
+  const hint = $("#meterHint"); if (!hint) return;
+  const peak = Math.max(0, ...meterHist.slice(-20));
+  hint.textContent = meterInfo.error ? meterInfo.error
+    : meterHist.length < 10 ? "Prata för att se inspelningsvolymen."
+    : peak > 0.92 ? "För högt. Ljudet kan bli förvrängt, sänk mikrofonvolymen i Windows."
+    : peak > 0.55 ? "Bra nivå."
+    : peak > 0.3 ? "Svagt. Tala närmare mikrofonen eller höj mikrofonvolymen i Windows."
+    : "Hör nästan inget. Kontrollera att rätt mikrofon är vald och inte avstängd.";
+  hint.style.color = meterInfo.error || peak > 0.92 ? "var(--rec)" : "";
 }
 
 /* ---------- Navigering och uppdatering ---------- */
@@ -408,6 +506,7 @@ async function refresh() {
     else if (!(view.name === "askAll" || (view.name === "meeting" && tab === "fraga") || (view.name === "meeting" && tab === "talare" && M?.status === "done" && document.activeElement?.tagName === "INPUT"))) render();
   }
   if (view.name === "new") tickRecorder();
+  updateBars();
 }
 refresh().then(() => { if (S.recording.active) go({ name: "new" }); else if (needModels()) go({ name: "settings" }); });
 setInterval(refresh, 700);

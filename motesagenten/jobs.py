@@ -5,10 +5,11 @@ import traceback
 
 from . import llm, store, voices
 from .recorder import read_wav
+from . import transcribe as stt
 from .transcribe import transcribe
 
 _q: "queue.Queue[tuple[str, str]]" = queue.Queue()
-current: dict = {}  # {"id", "kind", "step", "progress"}
+current: dict = {}  # {"id", "kind", "step", "progress" (0–1, eller None = okänd tid), "stepNo", "steps"}
 answers: dict[str, dict] = {}  # pågående svar på frågor, per fråge-id
 
 
@@ -25,15 +26,18 @@ def _process(mid: str):
     if not m:
         return
     s = store.load_settings()
+    key = "whisper-" + s.get("whisper", "small")
     store.patch_meeting(mid, status="transcribing", error=None)
-    _set(id=mid, kind="process", step="Läser in ljudet", progress=0.0)
+    _set(id=mid, kind="process", step="Läser in ljudet", progress=None, stepNo=1, steps=3)
     audio = read_wav(store.audio_path(mid))
+    _set(step="Startar talmodellen", progress=None, stepNo=2)
+    stt._get(key)
     _set(step="Skriver ut texten", progress=0.0)
-    segs = transcribe(audio, "whisper-" + s.get("whisper", "small"), lambda p: _set(progress=p))
+    segs = transcribe(audio, key, lambda p: _set(progress=p))
     if not segs:
         raise RuntimeError("Hittade inget tal i inspelningen.")
     store.patch_meeting(mid, status="voices")
-    _set(step="Känner igen rösterna", progress=0.0)
+    _set(step="Känner igen rösterna", progress=0.0, stepNo=3)
     utts, names = voices.identify(audio, segs, m.get("expectedSpeakers"), lambda p: _set(progress=p))
     cur = store.get_meeting(mid) or m
     for k, v in (cur.get("speakerNames") or {}).items():
@@ -48,8 +52,9 @@ def _protocol(mid: str):
         return
     s = store.load_settings()
     store.patch_meeting(mid, protocolStatus="working", protocolError=None)
-    _set(id=mid, kind="protocol", step="Startar språkmodellen", progress=0.0)
-    p = llm.make_protocol(s.get("llm", "gemma-3-4b"), m, lambda step: _set(step=step))
+    _set(id=mid, kind="protocol", step="Startar språkmodellen", progress=None, stepNo=1, steps=2)
+    p = llm.make_protocol(s.get("llm", "gemma-3-4b"), m, lambda step: _set(step=step),
+                          lambda p: _set(progress=p, stepNo=2))
     store.patch_meeting(mid, protocol=p, protocolStatus="done")
 
 

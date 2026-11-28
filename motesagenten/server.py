@@ -1,5 +1,4 @@
 """Lokal webbserver som appfönstret pratar med. Lyssnar bara på den egna datorn (127.0.0.1)."""
-import re
 import shutil
 import threading
 import time
@@ -12,10 +11,12 @@ from pydantic import BaseModel
 
 from . import jobs, llm, models, store, voices
 from .paths import resource
-from .recorder import Recorder, list_mics, read_wav
+from . import export as exporter
+from .recorder import MicMonitor, Recorder, list_mics, read_wav
 
 app = FastAPI()
 rec = Recorder()
+monitor = MicMonitor()
 rec_meta: dict = {}
 
 
@@ -45,6 +46,30 @@ def mics():
     return list_mics()
 
 
+class Monitor(BaseModel):
+    device: int | None = None
+
+
+@app.post("/api/mics/monitor")
+def monitor_start(body: Monitor):
+    if not rec.active:  # under inspelning visas inspelningens egen nivå
+        monitor.start(body.device)
+    return mic_level()
+
+
+@app.get("/api/mics/level")
+def mic_level():
+    if rec.active:
+        return {"level": 0.0 if rec.paused else rec.level, "error": None, "active": True}
+    return monitor.poll()
+
+
+@app.delete("/api/mics/monitor")
+def monitor_stop():
+    monitor.stop()
+    return {"ok": True}
+
+
 # ---------- Inspelning ----------
 class StartRec(BaseModel):
     expectedSpeakers: int | None = None
@@ -53,6 +78,7 @@ class StartRec(BaseModel):
 @app.post("/api/record/start")
 def record_start(body: StartRec):
     mid = store.new_id()
+    monitor.stop()
     try:
         rec.start(store.audio_path(mid), device=store.load_settings().get("micDevice"))
     except Exception as e:
@@ -188,16 +214,24 @@ def audio(mid: str):
     return FileResponse(p, media_type="audio/wav")
 
 
+class ExportReq(BaseModel):
+    what: str = "protocol"  # "protocol" eller "text"
+    fmt: str = "txt"  # "docx", "pdf" eller "txt"
+    open: bool = True
+
+
 @app.post("/api/meetings/{mid}/export")
-def export(mid: str):
+def export(mid: str, body: ExportReq | None = None):
+    body = body or ExportReq()
     m = store.get_meeting(mid)
-    if not m or not m.get("protocol"):
-        raise HTTPException(400, "Det finns inget protokoll att spara.")
-    folder = Path.home() / "Documents" / "MötesAgenten"
-    folder.mkdir(parents=True, exist_ok=True)
-    name = re.sub(r'[\\/:*?"<>|]', "-", (m["protocol"].get("titel") or m["title"]))[:100]
-    p = folder / f"{m['createdAt'][:10]} {name}.txt"
-    p.write_text(llm.protocol_text(m), encoding="utf-8-sig")  # BOM så att Anteckningar visar å, ä, ö rätt
+    if not m:
+        raise HTTPException(404, "Mötet finns inte.")
+    try:
+        p = exporter.export(m, body.what, body.fmt)
+    except (ValueError, RuntimeError) as e:
+        raise HTTPException(400, str(e))
+    if body.open:
+        exporter.open_file(p)
     return {"path": str(p)}
 
 

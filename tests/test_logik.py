@@ -94,5 +94,52 @@ class TestSparaLast(unittest.TestCase):
             self.assertEqual(store._read_json(target), {"ok": True})
 
 
+class TestExport(unittest.TestCase):
+    MOTE = {"id": "m1", "title": "Styrelsemöte", "createdAt": "2026-11-28T10:00:00", "durationMs": 754000,
+            "speakerNames": {"A": "Åsa Öberg"},
+            "utterances": [{"start": 0, "speaker": "A", "text": "Hej, jag heter Åsa – välkomna."},
+                           {"start": 65000, "speaker": "B", "text": "Vi går igenom budgeten • punkt två."}],
+            "protocol": {"titel": "Styrelsemöte i Göteborg", "deltagare": ["Åsa Öberg", "Per"], "sammanfattning": "Budgeten godkändes.",
+                         "punkter": [{"rubrik": "Budget", "text": "Gicks igenom."}], "beslut": ["Budgeten för 2027 fastställs."],
+                         "atgarder": [{"vad": "Skicka ut protokollet", "vem": "Åsa", "nar": None}], "oppna_fragor": ["Lokal?"],
+                         "nasta_mote": "12 december"}}
+
+    def test_alla_format(self):
+        import tempfile
+        from pathlib import Path
+        from motesagenten import export
+
+        with tempfile.TemporaryDirectory() as d:
+            for what in ("protocol", "text"):
+                for fmt in ("docx", "pdf", "txt"):
+                    p = export.export(self.MOTE, what, fmt, folder=Path(d))
+                    self.assertTrue(p.exists() and p.stat().st_size > 50, p)
+            from docx import Document
+            doc = Document(str(Path(d) / "2026-11-28 Styrelsemöte i Göteborg - Protokoll.docx"))
+            text = "\n".join(par.text for par in doc.paragraphs)
+            self.assertIn("Budgeten för 2027 fastställs.", text)
+            self.assertEqual(doc.tables[0].rows[1].cells[1].text, "Åsa")
+            doc = Document(str(Path(d) / "2026-11-28 Styrelsemöte - Text.docx"))
+            self.assertIn("Åsa Öberg: Hej", "\n".join(par.text for par in doc.paragraphs))
+            self.assertTrue((Path(d) / "2026-11-28 Styrelsemöte - Text.pdf").read_bytes().startswith(b"%PDF"))
+
+    def test_pdf_utan_typsnitt(self):
+        """Om inget typsnitt hittas används PDF:ens inbyggda, och å, ä, ö fungerar ändå."""
+        import tempfile
+        from pathlib import Path
+        from unittest import mock
+        from motesagenten import export
+
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(export, "_font_files", return_value=None):
+            p = export.export(self.MOTE, "protocol", "pdf", folder=Path(d))
+            self.assertTrue(p.read_bytes().startswith(b"%PDF"))
+
+    def test_inget_protokoll(self):
+        from motesagenten import export
+
+        with self.assertRaises(ValueError):
+            export.export({**self.MOTE, "protocol": None}, "protocol", "docx")
+
+
 if __name__ == "__main__":
     unittest.main()

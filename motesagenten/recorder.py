@@ -9,6 +9,13 @@ import numpy as np
 SR = 16000
 
 
+def level_of(mono: np.ndarray) -> float:
+    """Ljudnivå 0–1 på en logaritmisk skala (-60 dB … 0 dB), som en vanlig nivåmätare."""
+    rms = float(np.sqrt(np.mean(np.square(mono, dtype=np.float64)))) if len(mono) else 0.0
+    db = 20 * np.log10(max(rms, 1e-6))
+    return float(min(1.0, max(0.0, (db + 60) / 60)))
+
+
 class Recorder:
     def __init__(self):
         self._stream = None
@@ -48,7 +55,7 @@ class Recorder:
 
         def cb(indata, frames, t, status):
             mono = indata[:, 0] if indata.ndim > 1 else indata
-            self.level = float(min(1.0, np.abs(mono).mean() * 12))
+            self.level = level_of(mono)
             if self._paused_at is None:
                 pcm = (np.clip(mono, -1, 1) * 32767).astype("<i2").tobytes()
                 with self._lock:
@@ -83,6 +90,74 @@ class Recorder:
                 self._wav = None
         self._paused_at = None
         return dur
+
+
+class MicMonitor:
+    """Lyssnar på en mikrofon utan att spela in, för nivåmätaren i Inställningar.
+    Stängs av själv om ingen frågat efter nivån på några sekunder (t.ex. när man lämnat Inställningar)."""
+
+    def __init__(self):
+        self._stream = None
+        self.device = None
+        self.level = 0.0
+        self.error: str | None = None
+        self._last_poll = 0.0
+        self._lock = threading.Lock()
+
+    def start(self, device=None):
+        try:
+            import sounddevice as sd
+        except Exception as e:
+            self.error = f"Ljudet kunde inte startas: {e}"
+            return
+
+        with self._lock:
+            if self._stream is not None and self.device == device:
+                self._last_poll = time.time()
+                return
+            self._close()
+            self.device, self.level, self.error = device, 0.0, None
+
+            def cb(indata, frames, t, status):
+                mono = indata[:, 0] if indata.ndim > 1 else indata
+                self.level = level_of(mono)
+
+            try:
+                self._stream = sd.InputStream(samplerate=SR, channels=1, dtype="float32", callback=cb, device=device, blocksize=800)
+                self._stream.start()
+            except Exception as e:
+                self._stream = None
+                self.error = f"Kunde inte öppna mikrofonen: {e}"
+            self._last_poll = time.time()
+        threading.Thread(target=self._watchdog, daemon=True).start()
+
+    def poll(self) -> dict:
+        self._last_poll = time.time()
+        return {"level": self.level if self._stream is not None else 0.0, "error": self.error, "active": self._stream is not None}
+
+    def stop(self):
+        with self._lock:
+            self._close()
+
+    def _close(self):
+        if self._stream is not None:
+            try:
+                self._stream.stop()
+                self._stream.close()
+            except Exception:
+                pass
+            self._stream = None
+        self.level = 0.0
+
+    def _watchdog(self):
+        stream = self._stream
+        while stream is not None and self._stream is stream:
+            time.sleep(1)
+            if time.time() - self._last_poll > 4:
+                with self._lock:
+                    if self._stream is stream:
+                        self._close()
+                return
 
 
 def list_mics() -> list[dict]:

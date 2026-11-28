@@ -2,7 +2,7 @@
 from PyInstaller.utils.hooks import collect_all
 
 datas, binaries, hidden = [("motesagenten/ui", "motesagenten/ui")], [], []
-for pkg in ["faster_whisper", "ctranslate2", "sherpa_onnx", "llama_cpp", "webview", "av", "onnxruntime", "tokenizers", "sounddevice", "_sounddevice_data", "uvicorn"]:
+for pkg in ["faster_whisper", "ctranslate2", "sherpa_onnx", "llama_cpp", "webview", "av", "onnxruntime", "tokenizers", "sounddevice", "_sounddevice_data", "uvicorn", "docx", "fpdf"]:
     d, b, h = collect_all(pkg)
     datas += d; binaries += b; hidden += h
 
