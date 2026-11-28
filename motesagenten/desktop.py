@@ -11,32 +11,14 @@ HOTKEY_TEXT = "Ctrl+Ö"
 status = {"hotkey": None, "hotkeyError": None}  # visas i Inställningar
 
 
-def _beep(start: bool):
-    """Kort ljud så att man hör att inspelningen startade eller stoppades utan att titta."""
-    if sys.platform != "win32":
-        return
-    try:
-        import winsound
-
-        if start:
-            winsound.Beep(880, 140)
-        else:
-            winsound.Beep(660, 110)
-            winsound.Beep(440, 160)
-    except Exception:
-        pass
-
-
 def toggle_recording():
     from . import server
 
     try:
         if server.rec.active:
             server.record_stop()
-            _beep(False)
         else:
             server.record_start(server.StartRec())
-            _beep(True)
     except Exception:
         traceback.print_exc()
 
